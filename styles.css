@@ -102,3 +102,5 @@ button.mini {
 }
 .alert-line { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .alert button.link { color: #92400e; padding: 2px 0; }
+.appr-form { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.appr-form h2.sub { font-size: 14px; margin: 0 0 10px; }

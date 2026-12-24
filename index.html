@@ -52,6 +52,25 @@
       <p class="muted note">القرار هنا سجل لقرارك — مش تنفيذ. الموافقة مابتشغّلش ولا بتنشر ولا بتصرف أي حاجة.</p>
       <div id="approvals" class="apprs"></div>
       <p id="appr-msg" class="muted" role="status"></p>
+      <form id="appr-form" class="appr-form">
+        <h2 class="sub">طلب موافقة جديد</h2>
+        <label>النوع
+          <select id="a-type"></select>
+        </label>
+        <label>الوصف
+          <input id="a-desc" type="text" required maxlength="300" placeholder="مثال: نشر ٤ قطع على حساب العميل">
+        </label>
+        <label>المخاطر
+          <input id="a-risk" type="text" maxlength="300" placeholder="مثال: المحتوى لسه محتاج موافقة العميل">
+        </label>
+        <label>التكلفة التقديرية (ج.م)
+          <input id="a-cost" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+        </label>
+        <label>معرّف المشروع
+          <input id="a-project" type="text" maxlength="30" placeholder="PRJ-001">
+        </label>
+        <button class="primary" type="submit">أرسل طلب الموافقة</button>
+      </form>
     </div>
 
     <div class="card">
@@ -95,7 +114,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.4.0 — نسخة أولى للاختبار</span>
+  <span>v0.5.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -105,7 +124,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>

@@ -31,6 +31,8 @@ var CONFIG = {
 
 var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غير مكتملة', 'مشروعات مفتوحة'];
 
+var APPROVAL_TYPES = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
+
 var state = {
   token: null,
   expiresAt: 0,
@@ -961,7 +963,7 @@ function announce(snap) {
   if (!prev || !prev.appr || !prev.rev) { return; }
   var msgs = [];
   snap.appr.forEach(function (x) {
-    if (prev.appr.indexOf(x.id) === -1) { msgs.push('موافقة بانتظار قرارك: ' + x.label); }
+    if (prev.appr.indexOf(x.id) === -1 && !selfMoved(x.id)) { msgs.push('موافقة بانتظار قرارك: ' + x.label); }
   });
   snap.rev.forEach(function (x) {
     if (prev.rev.indexOf(x.id) === -1 && !selfMoved(x.id)) { msgs.push('مهمة وصلت للمراجعة: ' + x.label); }
@@ -977,6 +979,131 @@ function updateBadge(n) {
   } else if (navigator.clearAppBadge && !n) {
     navigator.clearAppBadge().catch(function () {});
   }
+}
+
+/* ---------- طلب موافقة جديد ---------- */
+
+function todayISO() {
+  var d = new Date();
+  var p = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+function nextApprovalId(rows) {
+  var max = 0;
+  rows.forEach(function (r) {
+    var m = (r && r[0]) ? String(r[0]).match(/^APR-(\d+)$/) : null;
+    if (m) { max = Math.max(max, parseInt(m[1], 10)); }
+  });
+  return 'APR-' + String(max + 1).padStart(3, '0');
+}
+
+function createApproval(job) {
+  var tab = state.apprTab;
+  return getValues(tab, CONFIG.APPROVALS_RANGE).then(function (rows) {
+    var body = rows.slice(1).filter(function (r) { return r && r[0]; });
+    var last = body.length ? body[body.length - 1] : null;
+    /* منع التكرار: نفس الوصف والنوع واليوم ولسه بانتظار القرار → يبقى هو نفسه. */
+    if (last && String(last[3] || '') === job.desc && String(last[2] || '') === job.type &&
+        String(last[8] || '') === CONFIG.DECISION_PENDING && String(last[7] || '') === job.date) {
+      return { id: String(last[0]), dup: true };
+    }
+    var id = nextApprovalId(rows);
+    var row = [id, job.project || '', job.type, job.desc, job.risk || '', job.cost || 0,
+      'أحمد (تطبيق الموبايل)', job.date, CONFIG.DECISION_PENDING, ''];
+    return api('/' + state.fileId + '/values/' + encodeURIComponent(tab) + ':append?valueInputOption=RAW', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values: [row] })
+    }).then(function () { return { id: id, dup: false }; });
+  });
+}
+
+function verifyCreatedApproval(id, desc) {
+  return getValues(state.apprTab, CONFIG.APPROVALS_RANGE).then(function (rows) {
+    var found = null;
+    rows.forEach(function (r, i) { if (r && String(r[0] || '') === id) { found = { row: r, index: i + 1 }; } });
+    if (!found) {
+      throw soft('الطلب اتبعت بس مش لاقيه في الشيت. افتح تاب الموافقات واتأكد قبل ما تعتمد عليه.');
+    }
+    if (String(found.row[3] || '') !== desc) {
+      throw soft('الطلب موجود بـ' + id + ' بس الوصف اللي في الشيت مش زي اللي كتبته. افتح الشيت واتأكد.');
+    }
+    if (String(found.row[8] || '') !== CONFIG.DECISION_PENDING) {
+      throw soft('الطلب اتسجل بـ' + id + ' بس حالته «' + (found.row[8] || 'فاضية') + '» مش «بانتظار القرار».');
+    }
+    return id;
+  });
+}
+
+function submitApproval(e) {
+  e.preventDefault();
+  if (state.busy) { return; }
+  var desc = $('a-desc').value.trim();
+  if (!desc) {
+    setApprMsg('الوصف مطلوب — اكتب إيه اللي محتاج موافقة عليه.', true);
+    return;
+  }
+  var costRaw = String($('a-cost').value || '').trim();
+  var cost = costRaw === '' ? 0 : Number(costRaw);
+  if (isNaN(cost) || cost < 0) {
+    setApprMsg('التكلفة لازم تكون رقم ٠ أو أكتر.', true);
+    return;
+  }
+  var job = {
+    type: $('a-type').value,
+    desc: desc,
+    risk: $('a-risk').value.trim(),
+    cost: cost,
+    project: $('a-project').value.trim(),
+    date: todayISO()
+  };
+  state.busy = true;
+  state.writing = true;
+  showRenew(false);
+  setApprMsg('بيبعت الطلب…', false);
+
+  function run() {
+    if (!state.logTab) {
+      throw soft('تاب «سجل-النشاط» مش موجود، ومش باسجل طلب من غير ما يتكتب. مفيش أي تغيير.');
+    }
+    return createApproval(job).then(function (res) {
+      if (res.dup) { return res; }
+      return verifyCreatedApproval(res.id, job.desc).then(function () { return res; });
+    }).then(function (res) {
+      if (res.dup) { return res; }
+      return logRow('موافقة', res.id, 'طلب',
+        'طلب جديد من التطبيق — ' + job.type + ': ' + job.desc +
+        (job.cost ? ' — التكلفة التقديرية: ' + job.cost + ' ج.م' : '')).then(function () { return res; })
+        .catch(function (er) {
+          if (er && er.soft) { throw er; }
+          throw soft('الطلب اتسجل بـ' + res.id + ' فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((er && (er.detail || er.reason)) || 'خطأ غير معروف') + '.');
+        });
+    });
+  }
+
+  ensureToken()
+    .then(function () { return withAuth(run); })
+    .then(function (res) {
+      state.selfMoved[res.id] = Date.now();
+      $('appr-form').reset();
+      setApprMsg(res.dup
+        ? ('الطلب ده كان اتسجل خلاص: ' + res.id + ' — مش هيتكرر.')
+        : ('اتسجل طلب الموافقة: ' + res.id + ' — حالته «بانتظار القرار». ده طلب، مش قرار ولا تنفيذ.'), false);
+    })
+    .catch(function (err) {
+      if (err && err.soft) { setApprMsg(err.text, true); return; }
+      var info = explainWrite(err);
+      setApprMsg(info.text, true);
+      if (info.needAuth) { showRenew(true); }
+      if (info.fileGone) { onFileLost(info.text); }
+    })
+    .then(function () {
+      state.busy = false;
+      state.writing = false;
+      return loadData().catch(function () {});
+    });
 }
 
 /* ---------- الواجهة ---------- */
@@ -1045,6 +1172,18 @@ document.addEventListener('DOMContentLoaded', function () {
   if (nb) { nb.addEventListener('click', askNotify); }
   var renew2 = $('btn-renew2');
   if (renew2) { renew2.addEventListener('click', signIn); }
+  var af = $('appr-form');
+  if (af) {
+    var sel = $('a-type');
+    if (sel) {
+      APPROVAL_TYPES.forEach(function (t) {
+        var o = document.createElement('option');
+        o.textContent = t;
+        sel.appendChild(o);
+      });
+    }
+    af.addEventListener('submit', submitApproval);
+  }
 
   $('form').addEventListener('submit', function (e) {
     e.preventDefault();
