@@ -11,7 +11,11 @@ var CONFIG = {
   TASKS_TAB: 'المهام',
   DASH_TAB: 'لوحة-المؤشرات',
   STATUS_NEW: 'جديدة',
-  TASKS_RANGE: 'A1:K300',
+  STATUS_COL: 'H',
+  CLAIM_COL: 'L',
+  CLAIM_PREFIX: 'حجز التطبيق · ',
+  LOG_TAB: 'سجل-النشاط',
+  TASKS_RANGE: 'A1:L300',
   DASH_RANGE: 'A1:C30',
   POLL_MS: 60000,
   KEY_FILE_ID: 'agency.fileId',
@@ -29,6 +33,7 @@ var state = {
   fileTitle: '',
   dashTab: null,
   tasksTab: null,
+  logTab: null,
   tabTitles: [],
   busy: false,
   writing: false,
@@ -388,7 +393,8 @@ function pickTab(want, titles) {
 function resolveTabs() {
   state.dashTab = pickTab(CONFIG.DASH_TAB, state.tabTitles);
   state.tasksTab = pickTab(CONFIG.TASKS_TAB, state.tabTitles);
-  return { dash: state.dashTab, tasks: state.tasksTab };
+  state.logTab = pickTab(CONFIG.LOG_TAB, state.tabTitles);
+  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab };
 }
 
 function renderMetrics(rows) {
@@ -412,22 +418,37 @@ function renderMetrics(rows) {
 function renderTasks(rows) {
   var list = $('tasks');
   list.textContent = '';
-  var body = rows.slice(1).filter(function (r) { return r && r[0]; });
+  var body = [];
+  rows.forEach(function (r, i) {
+    if (i === 0 || !r || !r[0]) { return; }
+    body.push({ row: r, index: i + 1 });
+  });
   $('tasks-empty').hidden = body.length > 0;
-  body.slice(-12).reverse().forEach(function (r) {
+  body.slice(-12).reverse().forEach(function (item) {
+    var r = item.row;
     var li = document.createElement('li');
     var t = document.createElement('span');
     t.className = 't';
     t.textContent = r[3] || '(بدون عنوان)';
+    var status = String(r[7] || '');
     var pill = document.createElement('span');
-    var status = r[7] || '';
     pill.className = 'pill' + (status === 'مكتملة' ? ' done' : '');
     pill.textContent = status || '—';
+    t.appendChild(pill);
+    li.appendChild(t);
     var m = document.createElement('span');
     m.className = 'm';
     m.textContent = [r[0], r[2], r[9] ? 'المخرج جاهز' : ''].filter(Boolean).join(' · ');
-    t.appendChild(pill);
-    li.appendChild(t); li.appendChild(m);
+    li.appendChild(m);
+    var next = NEXT_STATUS[status];
+    if (next) {
+      var b = document.createElement('button');
+      b.className = 'mini';
+      b.type = 'button';
+      b.textContent = next.label;
+      b.addEventListener('click', function () { moveTask(item.index, status, next.to, b); });
+      li.appendChild(b);
+    }
     list.appendChild(li);
   });
 }
@@ -475,6 +496,138 @@ function createTask(title, role, output, stamp) {
       body: JSON.stringify({ values: [row] })
     }).then(function () { return { id: id, dup: false }; });
   });
+}
+
+/* ---------- حلقة المهمة ---------- */
+
+var NEXT_STATUS = {
+  'جديدة': { to: 'قيد التنفيذ', label: 'ابدأ' },
+  'قيد التنفيذ': { to: 'بانتظار مراجعة', label: 'للمراجعة' },
+  'بانتظار مراجعة': { to: 'مكتملة', label: 'خلّصها' }
+};
+
+function soft(text) {
+  var e = new Error('SOFT');
+  e.soft = true;
+  e.text = text;
+  return e;
+}
+
+function setTaskMsg(text, isError) {
+  var el = $('task-msg');
+  if (!el) { return; }
+  el.textContent = text;
+  el.className = isError ? 'muted err' : 'muted';
+}
+
+function claimStamp() {
+  var d = new Date();
+  var p = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+    ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+/* عمر ختم الحجز بالمللي ثانية، ولا null لو الخانة فاضية أو مش ختم. */
+function claimAge(text) {
+  var m = String(text || '').match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) { return null; }
+  var d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  return Date.now() - d.getTime();
+}
+
+/* كتابة خلية واحدة بس. النطاق من غير نقطتين عشان مايتلخبطش مع :append. */
+function putCell(tab, cell, value) {
+  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab + '!' + cell) + '?valueInputOption=RAW', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [[value]] })
+  });
+}
+
+function readCell(tab, cell) {
+  return getValues(tab, cell).then(function (rows) {
+    return (rows && rows[0] && rows[0][0] !== undefined) ? String(rows[0][0]) : '';
+  });
+}
+
+function logMove(taskId, from, to) {
+  var row = [nowStamp(), 'مهمة', taskId, 'تغيير حالة', 'أحمد (تطبيق الموبايل)',
+    'من «' + from + '» إلى «' + to + '»', ''];
+  return api('/' + state.fileId + '/values/' + encodeURIComponent(state.logTab) + ':append?valueInputOption=RAW', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [row] })
+  });
+}
+
+/* تحريك مهمة خطوة واحدة: قراءة حديثة ← حجز ← تأكيد الحجز ← كتابة الحالة ← تأكيدها ← سطر في السجل. */
+function moveTask(rowIndex, expected, to, btn) {
+  if (state.busy) { return; }
+  var tab = state.tasksTab || CONFIG.TASKS_TAB;
+  var claim = CONFIG.CLAIM_PREFIX + claimStamp();
+  var statusCell = CONFIG.STATUS_COL + rowIndex;
+  var claimCell = CONFIG.CLAIM_COL + rowIndex;
+  var taskId = '';
+  state.busy = true;
+  state.writing = true;
+  showRenew(false);
+  if (btn) { btn.disabled = true; }
+  setTaskMsg('بيتحوّل…', false);
+
+  function run() {
+    if (!state.logTab) {
+      throw soft('تاب «سجل-النشاط» مش موجود في الملف، ومش باغيّر حالة من غير ما تتسجل. مفيش أي تغيير.');
+    }
+    return getValues(tab, CONFIG.TASKS_RANGE).then(function (rows) {
+      var row = rows[rowIndex - 1] || [];
+      taskId = String(row[0] || '');
+      var now = String(row[7] || '');
+      if (now !== expected) {
+        throw soft('الحالة اتغيّرت قبل ما أكتب: بقت «' + (now || 'فاضية') + '» مش «' + expected + '». مفيش أي تغيير، وعملت تحديث للشاشة.');
+      }
+      var held = String(row[11] || '');
+      var age = claimAge(held);
+      if (held !== claim && age !== null && age >= 0 && age < 120000) {
+        throw soft('حد تاني بيعدّل المهمة دي دلوقتي (حجز قبل ' + Math.max(1, Math.round(age / 1000)) + ' ثانية). مفيش أي تغيير.');
+      }
+      return putCell(tab, claimCell, claim);
+    }).then(function () {
+      return readCell(tab, claimCell).then(function (got) {
+        if (got !== claim) {
+          throw soft('الحجز ماتأكدش — حد تاني حجز الصف في نفس اللحظة. الحالة ماتغيّرتش.');
+        }
+        return putCell(tab, statusCell, to);
+      });
+    }).then(function () {
+      return readCell(tab, statusCell).then(function (got) {
+        if (got !== to) {
+          throw soft('كتبت «' + to + '» بس الشيت رجّع «' + (got || 'فاضي') + '». مش متأكد إنها اتسجلت — افتح الشيت واتأكد.');
+        }
+        return logMove(taskId, expected, to).catch(function (e) {
+          if (e && e.soft) { throw e; }
+          throw soft('الحالة بقت «' + to + '» فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((e && (e.detail || e.reason)) || 'خطأ غير معروف') + '.');
+        });
+      });
+    });
+  }
+
+  ensureToken()
+    .then(function () { return withAuth(run); })
+    .then(function () { setTaskMsg('اتغيّرت: ' + taskId + ' ← «' + to + '»', false); })
+    .catch(function (err) {
+      if (err && err.soft) { setTaskMsg(err.text, true); return; }
+      var info = explainWrite(err);
+      setTaskMsg(info.text, true);
+      if (info.needAuth) { showRenew(true); }
+      if (info.fileGone) { onFileLost(info.text); }
+    })
+    .then(function () {
+      state.busy = false;
+      state.writing = false;
+      if (btn) { btn.disabled = false; }
+      return loadData().catch(function () {});
+    });
 }
 
 /* ---------- الواجهة ---------- */

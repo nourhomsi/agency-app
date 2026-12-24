@@ -73,12 +73,13 @@
       <h2>المهام</h2>
       <ul id="tasks" class="tasks"></ul>
       <p id="tasks-empty" class="muted" hidden>مفيش مهام لسه.</p>
+      <p id="task-msg" class="muted" role="status"></p>
     </div>
   </section>
 </main>
 
 <footer class="foot">
-  <span>v0.1.5 — نسخة أولى للاختبار</span>
+  <span>v0.2.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -88,7 +89,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=6', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=7', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>

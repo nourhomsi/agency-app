@@ -73,3 +73,7 @@ input, select {
 }
 
 .muted.err { color: var(--danger); }
+button.mini {
+  min-height: 36px; padding: 6px 14px; font-size: 13px; margin-top: 8px;
+  border-color: var(--teal); color: var(--teal); font-weight: 600;
+}
