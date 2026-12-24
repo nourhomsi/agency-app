@@ -16,6 +16,8 @@ var CONFIG = {
   CLAIM_PREFIX: 'حجز التطبيق · ',
   LOG_TAB: 'سجل-النشاط',
   APPROVALS_TAB: 'الموافقات',
+  README_TAB: 'اقرأني',
+  APPROVALS_DICT_KEY: 'أنواع الموافقة',
   APPROVALS_RANGE: 'A1:J50',
   APPROVAL_STATUS_COL: 'I',
   APPROVAL_DECISION_COL: 'J',
@@ -31,7 +33,10 @@ var CONFIG = {
 
 var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غير مكتملة', 'مشروعات مفتوحة'];
 
-var APPROVAL_TYPES = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
+/* المصدر الأساسي لقايمة النوع. لو تاب اقرأني فيه سطر «أنواع الموافقة» بيتقرا منه. */
+var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
+var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
+var APP_V = '0.6.0';
 
 var state = {
   token: null,
@@ -44,6 +49,9 @@ var state = {
   tasksTab: null,
   logTab: null,
   apprTab: null,
+  readmeTab: null,
+  types: null,
+  typesLoaded: false,
   tabTitles: [],
   busy: false,
   writing: false,
@@ -407,7 +415,8 @@ function resolveTabs() {
   state.tasksTab = pickTab(CONFIG.TASKS_TAB, state.tabTitles);
   state.logTab = pickTab(CONFIG.LOG_TAB, state.tabTitles);
   state.apprTab = pickTab(CONFIG.APPROVALS_TAB, state.tabTitles);
-  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab };
+  state.readmeTab = pickTab(CONFIG.README_TAB, state.tabTitles);
+  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab, readme: state.readmeTab };
 }
 
 function renderMetrics(rows) {
@@ -981,6 +990,63 @@ function updateBadge(n) {
   }
 }
 
+function setTypesMsg(text, isError) {
+  var el2 = $('a-type-msg');
+  if (!el2) { return; }
+  el2.textContent = text || '';
+  el2.className = isError ? 'muted err' : 'muted';
+  el2.hidden = !text;
+}
+
+/* بيعمر قايمة النوع. لو فشل أي حاجة، بيفضل عندنا القايمة المحلية فالخانة ماتفضلش فاضية أبدًا. */
+function fillTypes() {
+  var sel = $('a-type');
+  if (!sel) { return; }
+  var fromReadme = !!(state.types && state.types.length);
+  var types = fromReadme ? state.types : APPROVAL_TYPES_FALLBACK;
+  var current = sel.value;
+  sel.textContent = '';
+  types.forEach(function (t) {
+    var o = document.createElement('option');
+    o.textContent = t;
+    sel.appendChild(o);
+  });
+  if (current && types.indexOf(current) !== -1) { sel.value = current; }
+  if (!sel.options || !sel.options.length) {
+    setTypesMsg('قايمة النوع ماجاتش خالص. اقفل الصفحة وافتحها، ولو فضلت فاضية ابعتلي صورة.', true);
+  } else if (fromReadme) {
+    setTypesMsg('القايمة مقروءة من تاب اقرأني.', false);
+  } else {
+    setTypesMsg('القايمة دي من التطبيق (نشر، إنفاق، تسعير، عقد، تواصل) — تاب اقرأني مفيهوش سطر «أنواع الموافقة».', false);
+  }
+}
+
+/* بيحاول يقرا قاموس الأنواع من اقرأني. لو مفيش سطر، بيرجع null. */
+function readTypesFromReadme() {
+  var tab = state.readmeTab;
+  if (!tab) { return Promise.resolve(null); }
+  return getValues(tab, 'A1:C60').catch(function () { return null; }).then(function (rows) {
+    if (!rows) { return null; }
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i] || [];
+      if (String(r[0] || '').trim() === CONFIG.APPROVALS_DICT_KEY) {
+        var list = String(r[1] || '').split(/[،,]/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (list.length) { return list; }
+      }
+    }
+    return null;
+  });
+}
+
+function ensureTypes() {
+  if (state.typesLoaded) { return Promise.resolve(); }
+  state.typesLoaded = true;
+  return readTypesFromReadme().then(function (list) {
+    if (list && list.length) { state.types = list; }
+    fillTypes();
+  }).catch(function () { fillTypes(); });
+}
+
 /* ---------- طلب موافقة جديد ---------- */
 
 function todayISO() {
@@ -1133,6 +1199,7 @@ function startSession() {
         return;
       }
       show('board', true);
+      ensureTypes();
       return loadData().catch(fail);
     });
   }).catch(fail);
@@ -1159,6 +1226,10 @@ function boot() {
   show('signin', true);
   setState('مش داخل');
   initAuth();
+  var htmlV = (document.body && document.body.getAttribute) ? document.body.getAttribute('data-v') : null;
+  if (htmlV && htmlV !== APP_V) {
+    showAlert(['النسخة اللي اشتغلت في الصفحة قديمة (' + htmlV + ' / ' + APP_V + '). اقفل الصفحة وافتحها عشان التحديث يتحمل.']);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -1173,17 +1244,8 @@ document.addEventListener('DOMContentLoaded', function () {
   var renew2 = $('btn-renew2');
   if (renew2) { renew2.addEventListener('click', signIn); }
   var af = $('appr-form');
-  if (af) {
-    var sel = $('a-type');
-    if (sel) {
-      APPROVAL_TYPES.forEach(function (t) {
-        var o = document.createElement('option');
-        o.textContent = t;
-        sel.appendChild(o);
-      });
-    }
-    af.addEventListener('submit', submitApproval);
-  }
+  if (af) { af.addEventListener('submit', submitApproval); }
+  fillTypes();
 
   $('form').addEventListener('submit', function (e) {
     e.preventDefault();

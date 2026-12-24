@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body data-v="0.6.0">
 <header class="bar">
   <span class="brand">وكالة</span>
   <span id="state" class="state">…</span>
@@ -57,6 +57,7 @@
         <label>النوع
           <select id="a-type"></select>
         </label>
+        <p id="a-type-msg" class="muted" hidden></p>
         <label>الوصف
           <input id="a-desc" type="text" required maxlength="300" placeholder="مثال: نشر ٤ قطع على حساب العميل">
         </label>
@@ -114,7 +115,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.5.0 — نسخة أولى للاختبار</span>
+  <span>v0.6.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -124,7 +125,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=12', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
