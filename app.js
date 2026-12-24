@@ -63,22 +63,65 @@ function nowStamp() {
 
 function apiUrl(path) { return 'https://sheets.googleapis.com/v4/spreadsheets' + path; }
 
+function apiError(res, body) {
+  var err = (body && body.error) || {};
+  var reason = (err.errors && err.errors[0] && err.errors[0].reason) || err.status || ('HTTP_' + res.status);
+  var e = new Error(reason);
+  e.reason = reason;
+  e.status = res.status;
+  return e;
+}
+
 function api(path, init) {
   var opts = init || {};
   var headers = Object.assign({ 'Authorization': 'Bearer ' + state.token }, opts.headers || {});
   opts.headers = headers;
   return fetch(apiUrl(path), opts).then(function (res) {
-    if (res.status === 401) { onTokenLost(); throw new Error('AUTH'); }
-    if (res.status === 403 || res.status === 404) {
+    if (res.status === 401) {
+      onTokenLost();
+      var auth = new Error('AUTH');
+      auth.reason = 'AUTH';
+      auth.status = 401;
+      throw auth;
+    }
+    if (!res.ok) {
       return res.json().catch(function () { return {}; }).then(function (body) {
-        var reason = body && body.error && body.error.status;
-        if (reason === 'PERMISSION_DENIED' || reason === 'NOT_FOUND') { onFileLost(); }
-        throw new Error(reason || ('HTTP_' + res.status));
+        throw apiError(res, body);
       });
     }
-    if (!res.ok) { throw new Error('HTTP_' + res.status); }
     return res.json();
   });
+}
+
+/* بيحوّل رد جوجل لرسالة عربية محددة، وبيقول إذا كان الخطأ في الملف نفسه ولا في الإعداد. */
+function explain(err) {
+  var r = (err && err.reason) || '';
+  if (r === 'AUTH') {
+    return { text: 'الدخول انتهى. اضغط «تحديث الدخول».', fileGone: false };
+  }
+  if (r === 'SERVICE_DISABLED' || r === 'ACCESS_NOT_CONFIGURED') {
+    return { text: 'Google Sheets API مش متفعل في مشروع جوجل. فعّله من APIs & Services ← Library، وبعدها جرّب تاني. الملف اللي اخترته محفوظ، مش محتاج تختاره من جديد.', fileGone: false };
+  }
+  if (r === 'PERMISSION_DENIED' || r === 'FORBIDDEN' || r === 'INSUFFICIENT_PERMISSIONS') {
+    return { text: 'مفيش وصول للجدول ده. اتأكد إنك داخل بنفس الحساب اللي عنده الملف، أو اختار الجدول من جديد.', fileGone: true };
+  }
+  if (r === 'NOT_FOUND') {
+    return { text: 'الملف مش موجود أو اتمسح. اختار جدول تاني.', fileGone: true };
+  }
+  if (r === 'FAILED_PRECONDITION') {
+    return { text: 'الملف مش جدول Sheets صالح. اختار ملف تاني.', fileGone: true };
+  }
+  if (r === 'RATE_LIMIT_EXCEEDED' || r === 'QUOTA_EXCEEDED' || r === 'RESOURCE_EXHAUSTED') {
+    return { text: 'عدد الطلبات على جوجل كتر. استنى دقيقة وجرّب تاني.', fileGone: false };
+  }
+  var code = (err && err.status) ? (' (' + err.status + ')') : '';
+  return { text: 'رفض من جوجل' + code + ': ' + (r || 'من غير تفاصيل') + '. جرّب تاني، ولو اتكرر ابعتلي الرسالة دي بالظبط.', fileGone: false };
+}
+
+function fail(err) {
+  var info = explain(err);
+  if (info.fileGone) { onFileLost(info.text); return; }
+  banner(info.text, true);
 }
 
 /* ---------- الدخول ---------- */
@@ -160,12 +203,12 @@ function clearFile() {
   localStorage.removeItem(CONFIG.KEY_FILE_TITLE);
 }
 
-function onFileLost() {
+function onFileLost(text) {
   clearFile();
   show('board', false);
   show('pick', true);
   setState('الملف مش متاح');
-  banner('مش قادر أوصل للجدول. اختاره من جديد.', true);
+  banner(text || 'مش قادر أوصل للجدول. اختاره من جديد.', true);
 }
 
 function verifyFile() {
@@ -311,8 +354,8 @@ function startSession() {
   verifyFile().then(function (ok) {
     if (!ok) { return; }
     show('board', true);
-    loadData().catch(function () {});
-  }).catch(function () {});
+    return loadData().catch(fail);
+  }).catch(fail);
 }
 
 function boot() {
@@ -358,9 +401,9 @@ document.addEventListener('DOMContentLoaded', function () {
         return loadData();
       })
       .catch(function (err) {
-        $('form-msg').textContent = (err && err.message === 'AUTH')
-          ? 'الدخول انتهى. حدّثه وجرّب تاني.'
-          : 'ماحصلتش. جرّب تاني.';
+        var info = explain(err);
+        $('form-msg').textContent = info.text;
+        if (info.fileGone) { onFileLost(info.text); }
       })
       .then(function () { state.busy = false; });
   });
