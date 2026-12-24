@@ -18,6 +18,7 @@
 
 <main>
   <p id="banner" class="banner" hidden></p>
+  <div id="alert" class="alert" hidden></div>
 
   <section id="setup" class="card" hidden>
     <h2>الإعداد ناقص</h2>
@@ -83,11 +84,18 @@
       <p id="tasks-empty" class="muted" hidden>مفيش مهام لسه.</p>
       <p id="task-msg" class="muted" role="status"></p>
     </div>
+
+    <div class="card">
+      <h2>الإشعارات</h2>
+      <p class="muted note">الإشعارات بتوصل وقت التطبيق مفتوح أو في الخلفية. لو قفلت التطبيق خالص مش هتوصل — ده حد المتصفح، مش التطبيق.</p>
+      <button id="btn-notify" class="primary" type="button">فعّل الإشعارات</button>
+      <p id="notify-msg" class="muted" role="status"></p>
+    </div>
   </section>
 </main>
 
 <footer class="foot">
-  <span>v0.3.0 — نسخة أولى للاختبار</span>
+  <span>v0.4.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -97,7 +105,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=9', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>

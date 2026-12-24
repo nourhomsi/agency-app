@@ -25,7 +25,8 @@ var CONFIG = {
   POLL_MS: 60000,
   KEY_FILE_ID: 'agency.fileId',
   KEY_FILE_TITLE: 'agency.fileTitle',
-  KEY_DEVICE: 'agency.device'
+  KEY_DEVICE: 'agency.device',
+  KEY_SNAP: 'agency.snap'
 };
 
 var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غير مكتملة', 'مشروعات مفتوحة'];
@@ -44,6 +45,8 @@ var state = {
   tabTitles: [],
   busy: false,
   writing: false,
+  snapshot: null,
+  selfMoved: {},
   tokenWaiters: [],
   timer: null,
   poll: null
@@ -473,6 +476,7 @@ function loadData() {
     if (out[2]) { renderApprovalsSafe(out[2]); }
     else if (state.apprTab) { setApprMsg('مش قادر أقرا تاب الموافقات دلوقتي.', true); }
     else { setApprMsg('تاب «الموافقات» مش موجود في الملف، فمفيش قرارات من هنا.', true); }
+    announce(computeSnapshot(out[1], out[2]));
     setState('متصل');
   });
 }
@@ -653,7 +657,7 @@ function moveTask(rowIndex, expected, to, btn) {
 
   ensureToken()
     .then(function () { return withAuth(run); })
-    .then(function () { setTaskMsg('اتغيّرت: ' + taskId + ' ← «' + to + '»', false); })
+    .then(function () { setTaskMsg('اتغيّرت: ' + taskId + ' ← «' + to + '»', false); state.selfMoved[taskId] = Date.now(); })
     .catch(function (err) {
       if (err && err.soft) { setTaskMsg(err.text, true); return; }
       var info = explainWrite(err);
@@ -856,6 +860,125 @@ function decideApproval(rowIndex, expected, decision, condition, btn) {
     });
 }
 
+/* ---------- إشعارات ---------- */
+
+function loadSnapshot() {
+  try {
+    var s = localStorage.getItem(CONFIG.KEY_SNAP);
+    if (s) { state.snapshot = JSON.parse(s); }
+  } catch (e) { state.snapshot = null; }
+}
+
+function notifySupport() {
+  return ('Notification' in window) && ('serviceWorker' in navigator);
+}
+
+function selfMoved(id) {
+  var ts = state.selfMoved[id];
+  return !!ts && (Date.now() - ts) < 120000;
+}
+
+function renderNotifyState() {
+  var btn = $('btn-notify');
+  var msg = $('notify-msg');
+  if (!btn || !msg) { return; }
+  if (!notifySupport()) {
+    btn.hidden = true;
+    msg.textContent = 'المتصفح ده مابيدعمش إشعارات النظام. التنبيه جوّا التطبيق شغال طول ما هو مفتوح.';
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    btn.hidden = true;
+    msg.textContent = 'الإشعارات مفعّلة على الجهاز ده.';
+  } else if (Notification.permission === 'denied') {
+    btn.hidden = true;
+    msg.textContent = 'المتصفح رافض الإشعارات. تقدر تسمح بيها من إعدادات الموقع في المتصفح.';
+  } else {
+    btn.hidden = false;
+    msg.textContent = 'لسه مسمحتش بالإشعارات.';
+  }
+}
+
+function askNotify() {
+  if (!notifySupport()) { renderNotifyState(); return; }
+  Notification.requestPermission().then(function (p) {
+    renderNotifyState();
+    if (p === 'granted') { systemNotify('وكالة', 'الإشعارات شغالة. هتوصلك هنا وقت ما يحصل جديد.'); }
+  }).catch(function () { renderNotifyState(); });
+}
+
+function systemNotify(title, body) {
+  if (!notifySupport() || Notification.permission !== 'granted') { return; }
+  navigator.serviceWorker.getRegistration().then(function (reg) {
+    if (reg && reg.showNotification) {
+      reg.showNotification(title, {
+        body: body, lang: 'ar', dir: 'rtl',
+        icon: './icon-192.png', badge: './icon-192.png',
+        tag: 'agency-' + Date.now()
+      });
+    }
+  }).catch(function () {});
+}
+
+function showAlert(msgs) {
+  var el = $('alert');
+  if (!el) { return; }
+  el.textContent = '';
+  msgs.forEach(function (m) { el.appendChild(newNode('div', 'alert-line', m)); });
+  var b = newNode('button', 'link', 'تم');
+  b.type = 'button';
+  b.addEventListener('click', function () { el.hidden = true; });
+  el.appendChild(b);
+  el.hidden = false;
+}
+
+function computeSnapshot(taskRows, apprRows) {
+  var appr = [], rev = [];
+  (apprRows || []).forEach(function (r, i) {
+    if (i === 0 || !r || !r[0]) { return; }
+    if (String(r[8] || '') === CONFIG.DECISION_PENDING) {
+      appr.push({ id: String(r[0]), label: [String(r[0]), String(r[2] || ''), String(r[3] || '')].join(' — ') });
+    }
+  });
+  (taskRows || []).forEach(function (r, i) {
+    if (i === 0 || !r || !r[0]) { return; }
+    if (String(r[7] || '') === 'بانتظار مراجعة') {
+      rev.push({ id: String(r[0]), label: [String(r[0]), String(r[3] || '')].join(' — ') });
+    }
+  });
+  return { appr: appr, rev: rev };
+}
+
+/* بيقارن باللي شافه قبل كده ويعلن الجديد بس. أول تحميل بيسجل من غير إشعارات. */
+function announce(snap) {
+  var prev = state.snapshot;
+  state.snapshot = {
+    appr: snap.appr.map(function (x) { return x.id; }),
+    rev: snap.rev.map(function (x) { return x.id; })
+  };
+  try { localStorage.setItem(CONFIG.KEY_SNAP, JSON.stringify(state.snapshot)); } catch (e) {}
+  updateBadge(snap.appr.length + snap.rev.length);
+  if (!prev || !prev.appr || !prev.rev) { return; }
+  var msgs = [];
+  snap.appr.forEach(function (x) {
+    if (prev.appr.indexOf(x.id) === -1) { msgs.push('موافقة بانتظار قرارك: ' + x.label); }
+  });
+  snap.rev.forEach(function (x) {
+    if (prev.rev.indexOf(x.id) === -1 && !selfMoved(x.id)) { msgs.push('مهمة وصلت للمراجعة: ' + x.label); }
+  });
+  if (!msgs.length) { return; }
+  showAlert(msgs);
+  msgs.forEach(function (m) { systemNotify('وكالة', m); });
+}
+
+function updateBadge(n) {
+  if (navigator.setAppBadge) {
+    navigator.setAppBadge(n).catch(function () {});
+  } else if (navigator.clearAppBadge && !n) {
+    navigator.clearAppBadge().catch(function () {});
+  }
+}
+
 /* ---------- الواجهة ---------- */
 
 function startSession() {
@@ -890,6 +1013,8 @@ function startSession() {
 
 function boot() {
   loadStoredFile();
+  loadSnapshot();
+  renderNotifyState();
   var missing = configMissing();
   if (missing.length) {
     show('setup', true);
@@ -916,6 +1041,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('btn-renew').addEventListener('click', signIn);
   $('btn-pick').addEventListener('click', openPicker);
   $('btn-out').addEventListener('click', signOut);
+  var nb = $('btn-notify');
+  if (nb) { nb.addEventListener('click', askNotify); }
   var renew2 = $('btn-renew2');
   if (renew2) { renew2.addEventListener('click', signIn); }
 
