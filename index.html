@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
-<body data-v="0.7.0">
+<body data-v="0.8.0">
 <header class="bar">
   <span class="brand">وكالة</span>
   <span id="state" class="state">…</span>
@@ -99,6 +99,76 @@
     </div>
 
     <div class="card">
+      <h2>مشروع جديد</h2>
+      <form id="proj-form">
+        <label>اسم المشروع
+          <input id="p-name" type="text" required maxlength="120" placeholder="مثال: إطلاق حملة يناير">
+        </label>
+        <label>معرّف العميل
+          <input id="p-client" type="text" maxlength="20" placeholder="CLI-001">
+        </label>
+        <label>النوع
+          <input id="p-type" type="text" maxlength="60" placeholder="مشروع مستقل">
+        </label>
+        <label>المسؤول
+          <input id="p-owner" type="text" maxlength="60" value="مدير الوكالة">
+        </label>
+        <label>تاريخ البداية
+          <input id="p-start" type="date">
+        </label>
+        <label>تاريخ التسليم
+          <input id="p-due" type="date">
+        </label>
+        <label>الحالة
+          <select id="p-state"></select>
+        </label>
+        <label>ميزانية الإعلان المخططة (ج.م)
+          <input id="p-budget" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+        </label>
+        <button class="primary" type="submit">أضف المشروع</button>
+        <p id="p-msg" class="muted" role="status"></p>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>عميل جديد</h2>
+      <form id="cli-form">
+        <label>اسم العميل
+          <input id="c-name" type="text" required maxlength="120" placeholder="مثال: محمصة الرصيف">
+        </label>
+        <label>النشاط
+          <input id="c-activity" type="text" maxlength="120" placeholder="مثال: محمصة قهوة وبيع أونلاين">
+        </label>
+        <label>المدينة
+          <input id="c-city" type="text" maxlength="60" placeholder="القاهرة">
+        </label>
+        <label>مصدر العميل
+          <input id="c-source" type="text" maxlength="60" placeholder="مثال: توصية">
+        </label>
+        <label>المسؤول
+          <input id="c-owner" type="text" maxlength="60" value="مدير الوكالة">
+        </label>
+        <label>حالة العميل
+          <input id="c-status" type="text" maxlength="40" placeholder="مثال: نشط">
+        </label>
+        <label>نوع التعاقد
+          <input id="c-contract" type="text" maxlength="60" placeholder="مثال: مشروع مستقل">
+        </label>
+        <label>قيمة الاشتراك الشهري (ج.م)
+          <input id="c-fee" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+        </label>
+        <label>دورة الفوترة
+          <input id="c-cycle" type="text" maxlength="40" placeholder="مثال: غير منطبق">
+        </label>
+        <label>ملاحظات
+          <input id="c-notes" type="text" maxlength="300">
+        </label>
+        <button class="primary" type="submit">أضف العميل</button>
+        <p id="c-msg" class="muted" role="status"></p>
+      </form>
+    </div>
+
+    <div class="card">
       <h2>المهام</h2>
       <ul id="tasks" class="tasks"></ul>
       <p id="tasks-empty" class="muted" hidden>مفيش مهام لسه.</p>
@@ -115,7 +185,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.7.0 — نسخة أولى للاختبار</span>
+  <span>v0.8.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -125,7 +195,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=13', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=14', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>

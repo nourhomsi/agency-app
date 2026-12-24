@@ -17,6 +17,10 @@ var CONFIG = {
   LOG_TAB: 'سجل-النشاط',
   APPROVALS_TAB: 'الموافقات',
   README_TAB: 'اقرأني',
+  CLIENTS_TAB: 'العملاء',
+  PROJECTS_TAB: 'المشروعات',
+  CLIENTS_RANGE: 'A1:L200',
+  PROJECTS_RANGE: 'A1:L200',
   APPROVALS_DICT_KEY: 'أنواع الموافقة',
   APPROVALS_RANGE: 'A1:J50',
   APPROVAL_STATUS_COL: 'I',
@@ -36,7 +40,8 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 /* المصدر الأساسي لقايمة النوع. لو تاب اقرأني فيه سطر «أنواع الموافقة» بيتقرا منه. */
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
-var APP_V = '0.7.0';
+var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
+var APP_V = '0.8.0';
 
 var state = {
   token: null,
@@ -50,6 +55,8 @@ var state = {
   logTab: null,
   apprTab: null,
   readmeTab: null,
+  clientsTab: null,
+  projectsTab: null,
   types: null,
   typesLoaded: false,
   tabTitles: [],
@@ -425,7 +432,9 @@ function resolveTabs() {
   state.logTab = pickTab(CONFIG.LOG_TAB, state.tabTitles);
   state.apprTab = pickTab(CONFIG.APPROVALS_TAB, state.tabTitles);
   state.readmeTab = pickTab(CONFIG.README_TAB, state.tabTitles);
-  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab, readme: state.readmeTab };
+  state.clientsTab = pickTab(CONFIG.CLIENTS_TAB, state.tabTitles);
+  state.projectsTab = pickTab(CONFIG.PROJECTS_TAB, state.tabTitles);
+  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab, readme: state.readmeTab, clients: state.clientsTab, projects: state.projectsTab };
 }
 
 function renderMetrics(rows) {
@@ -1203,6 +1212,221 @@ function submitApproval(e) {
     });
 }
 
+/* ---------- عميل ومشروع جديدين ---------- */
+
+function nextIdIn(rows, prefix) {
+  var max = 0;
+  var re = new RegExp('^' + prefix + '-(\\d+)$');
+  rows.forEach(function (r) {
+    var m = (r && r[0]) ? String(r[0]).match(re) : null;
+    if (m) { max = Math.max(max, parseInt(m[1], 10)); }
+  });
+  return prefix + '-' + String(max + 1).padStart(3, '0');
+}
+
+function verifyRow(tab, range, id, nameIndex, name) {
+  return getValues(tab, range).then(function (rows) {
+    var found = null;
+    rows.forEach(function (r) { if (r && String(r[0] || '') === id) { found = r; } });
+    if (!found) {
+      throw soft('الصف اتبعت بس مش لاقيه في الشيت (' + id + '). افتح التاب واتأكد قبل ما تعتمد عليه.');
+    }
+    if (name && String(found[nameIndex] || '') !== name) {
+      throw soft('الصف موجود بـ' + id + ' بس الاسم اللي في الشيت مش زي اللي كتبته. افتح الشيت واتأكد.');
+    }
+    return id;
+  });
+}
+
+function appendRow(tab, row) {
+  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab) + ':append?valueInputOption=RAW', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [row] })
+  });
+}
+
+function createClient(job) {
+  var tab = state.clientsTab;
+  return getValues(tab, CONFIG.CLIENTS_RANGE).then(function (rows) {
+    var body = rows.slice(1).filter(function (r) { return r && r[0]; });
+    var last = body.length ? body[body.length - 1] : null;
+    if (last && String(last[1] || '') === job.name && String(last[10] || '') === job.date) {
+      return { id: String(last[0]), dup: true };
+    }
+    var id = nextIdIn(rows, 'CLI');
+    var row = [id, job.name, job.activity, job.city, job.source, job.owner,
+      job.status, job.contract, job.fee, job.cycle, job.date, job.notes];
+    return appendRow(tab, row).then(function () { return { id: id, dup: false }; });
+  });
+}
+
+function createProject(job) {
+  var tab = state.projectsTab;
+  function appendWithId(rows) {
+    var body = rows.slice(1).filter(function (r) { return r && r[0]; });
+    var last = body.length ? body[body.length - 1] : null;
+    if (last && String(last[1] || '') === job.name && String(last[5] || '') === job.start) {
+      return { id: String(last[0]), dup: true };
+    }
+    var id = nextIdIn(rows, 'PRJ');
+    var row = [id, job.name, job.client, job.type, job.owner, job.start, job.due,
+      job.state, 0, job.budget, 0, ''];
+    return appendRow(tab, row).then(function () { return { id: id, dup: false }; });
+  }
+  if (!job.client) {
+    return getValues(tab, CONFIG.PROJECTS_RANGE).then(appendWithId);
+  }
+  if (!state.clientsTab) {
+    return Promise.reject(soft('تاب «العملاء» مش موجود في الملف، فمش هقدر أتأكد من معرّف العميل.'));
+  }
+  return getValues(state.clientsTab, CONFIG.CLIENTS_RANGE).then(function (cl) {
+    var ids = cl.slice(1).filter(function (r) { return r && r[0]; }).map(function (r) { return String(r[0]); });
+    if (ids.indexOf(job.client) === -1) {
+      throw soft('مفيش عميل بالمعرّف «' + job.client + '». المعرّفات الموجودة: ' + (ids.slice(0, 8).join('، ') || 'مفيش') + '.');
+    }
+    return getValues(tab, CONFIG.PROJECTS_RANGE).then(appendWithId);
+  });
+}
+
+/* مسار مشترك: إنشاء صف جديد + تأكيد بالقراءة + سطر في السجل. */
+function createRowFlow(cfg) {
+  if (state.busy) { return; }
+  var job = cfg.build();
+  if (job.error) { cfg.msg(job.error, true); return; }
+  state.busy = true;
+  state.writing = true;
+  showRenew(false);
+  cfg.msg('بيتسجل…', false);
+
+  function run() {
+    if (!state.logTab) {
+      throw soft('تاب «سجل-النشاط» مش موجود، ومش باسجل من غير ما يتكتب. مفيش أي تغيير.');
+    }
+    return cfg.create(job).then(function (res) {
+      if (res.dup) { return res; }
+      return verifyRow(cfg.tab(), cfg.range, res.id, 1, job.name).then(function () { return res; });
+    }).then(function (res) {
+      if (res.dup) { return res; }
+      return logRow(cfg.logType, res.id, 'إنشاء', cfg.detail(job)).then(function () { return res; })
+        .catch(function (er) {
+          if (er && er.soft) { throw er; }
+          throw soft('اتسجل بـ' + res.id + ' فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((er && (er.detail || er.reason)) || 'خطأ غير معروف') + '.');
+        });
+    });
+  }
+
+  ensureToken()
+    .then(function () { return withAuth(run); })
+    .then(function (res) {
+      cfg.done();
+      cfg.msg(res.dup
+        ? ('ده كان اتسجل خلاص: ' + res.id + ' — مش هيتكرر.')
+        : ('اتسجل: ' + res.id + ' — ' + job.name), false);
+    })
+    .catch(function (err) {
+      if (err && err.soft) { cfg.msg(err.text, true); return; }
+      var info = explainWrite(err);
+      cfg.msg(info.text, true);
+      if (info.needAuth) { showRenew(true); }
+      if (info.fileGone) { onFileLost(info.text); }
+    })
+    .then(function () {
+      state.busy = false;
+      state.writing = false;
+      return loadData().catch(function () {});
+    });
+}
+
+function submitClient(e) {
+  e.preventDefault();
+  createRowFlow({
+    tab: function () { return state.clientsTab; },
+    range: CONFIG.CLIENTS_RANGE,
+    logType: 'عميل',
+    msg: function (t, isErr) { setMsgEl('c-msg', t, isErr); },
+    build: function () {
+      var name = $('c-name').value.trim();
+      if (!name) { return { error: 'اسم العميل مطلوب.' }; }
+      var fee = numOr0($('c-fee').value);
+      if (fee === null) { return { error: 'قيمة الاشتراك لازم تكون رقم ٠ أو أكتر.' }; }
+      return {
+        name: name,
+        activity: $('c-activity').value.trim(),
+        city: $('c-city').value.trim(),
+        source: $('c-source').value.trim(),
+        owner: $('c-owner').value.trim(),
+        status: $('c-status').value.trim(),
+        contract: $('c-contract').value.trim(),
+        fee: fee,
+        cycle: $('c-cycle').value.trim(),
+        date: todayISO(),
+        notes: $('c-notes').value.trim()
+      };
+    },
+    create: createClient,
+    detail: function (j) { return 'عميل جديد من التطبيق — ' + j.name + (j.city ? ' — ' + j.city : ''); },
+    done: function () { $('cli-form').reset(); $('c-owner').value = 'مدير الوكالة'; }
+  });
+}
+
+function submitProject(e) {
+  e.preventDefault();
+  createRowFlow({
+    tab: function () { return state.projectsTab; },
+    range: CONFIG.PROJECTS_RANGE,
+    logType: 'مشروع',
+    msg: function (t, isErr) { setMsgEl('p-msg', t, isErr); },
+    build: function () {
+      var name = $('p-name').value.trim();
+      if (!name) { return { error: 'اسم المشروع مطلوب.' }; }
+      var budget = numOr0($('p-budget').value);
+      if (budget === null) { return { error: 'الميزانية لازم تكون رقم ٠ أو أكتر.' }; }
+      return {
+        name: name,
+        client: $('p-client').value.trim(),
+        type: $('p-type').value.trim(),
+        owner: $('p-owner').value.trim(),
+        start: $('p-start').value || todayISO(),
+        due: $('p-due').value,
+        state: $('p-state').value,
+        budget: budget
+      };
+    },
+    create: createProject,
+    detail: function (j) { return 'مشروع جديد من التطبيق — ' + j.name + (j.client ? ' — العميل ' + j.client : ''); },
+    done: function () { $('proj-form').reset(); $('p-owner').value = 'مدير الوكالة'; $('p-start').value = todayISO(); fillStates(); }
+  });
+}
+
+function numOr0(raw) {
+  var s = String(raw || '').trim();
+  if (s === '') { return 0; }
+  var n = Number(s);
+  return (isNaN(n) || n < 0) ? null : n;
+}
+
+function setMsgEl(id, text, isError) {
+  var el2 = $(id);
+  if (!el2) { return; }
+  el2.textContent = text;
+  el2.className = isError ? 'muted err' : 'muted';
+}
+
+function fillStates() {
+  var sel = $('p-state');
+  if (!sel) { return; }
+  var cur = sel.value;
+  sel.textContent = '';
+  PROJECT_STATES.forEach(function (s) {
+    var o = document.createElement('option');
+    o.textContent = s;
+    sel.appendChild(o);
+  });
+  sel.value = (cur && PROJECT_STATES.indexOf(cur) !== -1) ? cur : 'مسودة';
+}
+
 /* ---------- الواجهة ---------- */
 
 function startSession() {
@@ -1277,6 +1501,13 @@ document.addEventListener('DOMContentLoaded', function () {
   var af = $('appr-form');
   if (af) { af.addEventListener('submit', submitApproval); }
   fillTypes();
+  fillStates();
+  var ps = $('p-start');
+  if (ps && !ps.value) { ps.value = todayISO(); }
+  var cf = $('cli-form');
+  if (cf) { cf.addEventListener('submit', submitClient); }
+  var pf = $('proj-form');
+  if (pf) { pf.addEventListener('submit', submitProject); }
 
   $('form').addEventListener('submit', function (e) {
     e.preventDefault();
