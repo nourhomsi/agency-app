@@ -28,6 +28,8 @@ var state = {
   fileId: null,
   fileTitle: '',
   busy: false,
+  writing: false,
+  tokenWaiters: [],
   timer: null,
   poll: null
 };
@@ -78,7 +80,6 @@ function api(path, init) {
   opts.headers = headers;
   return fetch(apiUrl(path), opts).then(function (res) {
     if (res.status === 401) {
-      onTokenLost();
       var auth = new Error('AUTH');
       auth.reason = 'AUTH';
       auth.status = 401;
@@ -119,41 +120,112 @@ function explain(err) {
 }
 
 function fail(err) {
+  if (err && err.reason === 'AUTH') { onTokenLost(); return; }
   var info = explain(err);
   if (info.fileGone) { onFileLost(info.text); return; }
   banner(info.text, true);
 }
 
+/* رسالة مسار الحفظ: بتقول صريح إن مفيش حاجة اتكتبت، وبتسيب الفورم زي ما هو. */
+function explainWrite(err) {
+  if (err && err.reason === 'AUTH') {
+    return {
+      text: 'الدخول انتهى ومفيش أي حاجة اتكتبت في الجدول. اضغط «تحديث الدخول» اللي تحت، وبعدها «أضف المهمة» تاني. مش هيتكرر صف: التطبيق بيبص على آخر صف قبل ما يضيف.',
+      needAuth: true,
+      fileGone: false
+    };
+  }
+  var info = explain(err);
+  info.needAuth = false;
+  return info;
+}
+
+function setFormMsg(text, isError) {
+  var el = $('form-msg');
+  el.textContent = text;
+  el.className = isError ? 'muted err' : 'muted';
+}
+
+function showRenew(on) {
+  var b = $('btn-renew2');
+  if (b) { b.hidden = !on; }
+}
+
 /* ---------- الدخول ---------- */
+
+/* رد GIS بيروح لكل اللي مستني توكن دلوقتي، مش لدالة واحدة. */
+function tokenCallback(resp) {
+  var waiters = state.tokenWaiters || [];
+  state.tokenWaiters = [];
+  if (resp && resp.access_token) {
+    state.token = resp.access_token;
+    state.expiresAt = Date.now() + ((resp.expires_in || 3600) * 1000);
+    banner('');
+    waiters.forEach(function (w) { w.ok(resp.access_token); });
+    return;
+  }
+  var why = (resp && resp.error) || 'no_token';
+  waiters.forEach(function (w) { w.fail(why); });
+}
+
+function authMessage(why) {
+  if (why === 'LIB') { return 'مكتبة الدخول لسه بتحمّل. استنى ثانية وجرّب تاني.'; }
+  if (why === 'popup_closed' || why === 'popup_closed_by_user') { return 'اتقفلت نافذة الدخول قبل ما تخلص. اضغط الزرار تاني.'; }
+  if (why === 'access_denied') { return 'رفضت صلاحية الوصول للجدول. التطبيق مابيشتغلش من غيرها.'; }
+  if (why === 'interaction_required' || why === 'immediate_failed') { return 'جوجل عايز تأكيد منك. اضغط «تسجيل الدخول بجوجل» تاني.'; }
+  return 'الدخول ماحصلش (' + why + '). جرّب تاني.';
+}
 
 function initAuth() {
   if (!window.google || !google.accounts || !google.accounts.oauth2) { return false; }
   state.tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: CONFIG.CLIENT_ID,
     scope: CONFIG.SCOPE,
-    callback: function (resp) {
-      if (resp && resp.access_token) {
-        state.token = resp.access_token;
-        state.expiresAt = Date.now() + ((resp.expires_in || 3600) * 1000);
-        banner('');
-        startSession();
-      } else {
-        banner('الدخول ماحصلش. جرّب تاني.', true);
-      }
-    }
+    callback: tokenCallback
   });
   return true;
 }
 
+/* طلب توكن، وبيرجّع Promise. لازم يتنادى من جوّه لمسة المستخدم. */
+function requestToken() {
+  if (!state.tokenClient && !initAuth()) { return Promise.reject(new Error('LIB')); }
+  return new Promise(function (resolve, reject) {
+    state.tokenWaiters.push({ ok: resolve, fail: reject });
+    try {
+      state.tokenClient.requestAccessToken({ prompt: '' });
+    } catch (e) {
+      state.tokenWaiters = [];
+      reject(new Error('no_token'));
+    }
+  });
+}
+
+function tokenFresh() {
+  return !!(state.token && Date.now() < (state.expiresAt - 90000));
+}
+
+function ensureToken() {
+  if (tokenFresh()) { return Promise.resolve(state.token); }
+  return requestToken();
+}
+
+/* بينفّذ العملية، ولو رجع 401 بيجيب توكن جديد ويعيدها مرة واحدة بس.
+   401 معناه الطلب اترفض قبل ما يتنفذ، فالإعادة مش بتكرر كتابة. */
+function withAuth(fn) {
+  return ensureToken().then(fn).catch(function (err) {
+    if (err && err.reason === 'AUTH') { return requestToken().then(fn); }
+    throw err;
+  });
+}
+
 function signIn() {
-  if (!state.tokenClient && !initAuth()) {
-    banner('مكتبة الدخول لسه بتحمّل. استنى ثانية وجرّب تاني.', true);
-    return;
-  }
-  state.tokenClient.requestAccessToken({ prompt: '' });
+  requestToken().then(function () { startSession(); }).catch(function (why) {
+    banner(authMessage(why && why.message ? why.message : why), true);
+  });
 }
 
 function onTokenLost() {
+  if (state.writing) { showRenew(true); return; }
   state.token = null;
   state.expiresAt = 0;
   show('board', false);
@@ -328,16 +400,23 @@ function nextTaskId(rows) {
   return 'TSK-' + String(max + 1).padStart(3, '0');
 }
 
-function createTask(title, role, output) {
+function createTask(title, role, output, stamp) {
+  var mark = stamp || nowStamp();
   return getValues(CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE).then(function (rows) {
+    var body = rows.slice(1).filter(function (r) { return r && r[0]; });
+    var last = body.length ? body[body.length - 1] : null;
+    /* لو آخر صف هو نفسه اللي كنا بنكتبه (نفس البصمة)، يبقى اتكتب خلاص ومش بنكرره. */
+    if (last && last[10] && String(last[10]).indexOf(mark) !== -1) {
+      return { id: String(last[0]), dup: true };
+    }
     var id = nextTaskId(rows);
-    var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + nowStamp()];
+    var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
     return api('/' + state.fileId + '/values/' + encodeURIComponent(CONFIG.TASKS_TAB + '!A:K') +
       ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values: [row] })
-    }).then(function () { return id; });
+    }).then(function () { return { id: id, dup: false }; });
   });
 }
 
@@ -386,6 +465,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('btn-renew').addEventListener('click', signIn);
   $('btn-pick').addEventListener('click', openPicker);
   $('btn-out').addEventListener('click', signOut);
+  var renew2 = $('btn-renew2');
+  if (renew2) { renew2.addEventListener('click', signIn); }
 
   $('form').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -393,19 +474,32 @@ document.addEventListener('DOMContentLoaded', function () {
     var title = $('f-title').value.trim();
     if (!title) { return; }
     state.busy = true;
-    $('form-msg').textContent = 'بيتكتب…';
-    createTask(title, $('f-role').value, $('f-out').value.trim())
-      .then(function (id) {
+    state.writing = true;
+    showRenew(false);
+    setFormMsg('بيتكتب…', false);
+    var job = {
+      title: title,
+      role: $('f-role').value,
+      out: $('f-out').value.trim(),
+      stamp: nowStamp()
+    };
+    /* ensureToken لازم يتنادى هنا، جوّه لمسة المستخدم، قبل أي انتظار. */
+    ensureToken()
+      .then(function () {
+        return withAuth(function () { return createTask(job.title, job.role, job.out, job.stamp); });
+      })
+      .then(function (res) {
         $('form').reset();
-        $('form-msg').textContent = 'اتضافت: ' + id;
-        return loadData();
+        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id), false);
+        return loadData().catch(function () {});
       })
       .catch(function (err) {
-        var info = explain(err);
-        $('form-msg').textContent = info.text;
+        var info = explainWrite(err);
+        setFormMsg(info.text, true);
+        if (info.needAuth) { showRenew(true); }
         if (info.fileGone) { onFileLost(info.text); }
       })
-      .then(function () { state.busy = false; });
+      .then(function () { state.busy = false; state.writing = false; });
   });
 
   state.poll = setInterval(function () {

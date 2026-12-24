@@ -65,6 +65,7 @@
         </label>
         <button class="primary" type="submit">أضف المهمة</button>
         <p id="form-msg" class="muted" role="status"></p>
+        <button id="btn-renew2" class="primary" type="button" hidden>تحديث الدخول</button>
       </form>
     </div>
 
@@ -77,7 +78,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.1.2 — نسخة أولى للاختبار</span>
+  <span>v0.1.3 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -87,7 +88,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=3', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=4', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
