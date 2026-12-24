@@ -71,6 +71,7 @@ function apiError(res, body) {
   var e = new Error(reason);
   e.reason = reason;
   e.status = res.status;
+  e.detail = err.message || '';
   return e;
 }
 
@@ -114,6 +115,10 @@ function explain(err) {
   }
   if (r === 'RATE_LIMIT_EXCEEDED' || r === 'QUOTA_EXCEEDED' || r === 'RESOURCE_EXHAUSTED') {
     return { text: 'عدد الطلبات على جوجل كتر. استنى دقيقة وجرّب تاني.', fileGone: false };
+  }
+  if (r === 'INVALID_ARGUMENT' || (err && err.status === 400)) {
+    var said = (err && err.detail) ? err.detail : (r || 'من غير تفاصيل');
+    return { text: 'جوجل رفض الطلب (400) وقال: ' + said + ' — ابعتلي النص ده وأنا أصلحه.', fileGone: false };
   }
   var code = (err && err.status) ? (' (' + err.status + ')') : '';
   return { text: 'رفض من جوجل' + code + ': ' + (r || 'من غير تفاصيل') + '. جرّب تاني، ولو اتكرر ابعتلي الرسالة دي بالظبط.', fileGone: false };
@@ -411,8 +416,11 @@ function createTask(title, role, output, stamp) {
     }
     var id = nextTaskId(rows);
     var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
-    return api('/' + state.fileId + '/values/' + encodeURIComponent(CONFIG.TASKS_TAB + '!A:K') +
-      ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
+    /* اسم التاب لوحده في المسار، من غير !A:K: النقطتين اللي جوه النطاق بتتلخبط مع
+       الـ:append اللي في آخر المسار. والتاب لوحده نطاق صالح وبيلاقي الجدول من أوله. */
+    var tabPath = encodeURIComponent(CONFIG.TASKS_TAB);
+    return api('/' + state.fileId + '/values/' + tabPath +
+      ':append?valueInputOption=RAW', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values: [row] })
