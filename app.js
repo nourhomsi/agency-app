@@ -27,6 +27,9 @@ var state = {
   pickerReady: false,
   fileId: null,
   fileTitle: '',
+  dashTab: null,
+  tasksTab: null,
+  tabTitles: [],
   busy: false,
   writing: false,
   tokenWaiters: [],
@@ -115,6 +118,10 @@ function explain(err) {
   }
   if (r === 'RATE_LIMIT_EXCEEDED' || r === 'QUOTA_EXCEEDED' || r === 'RESOURCE_EXHAUSTED') {
     return { text: 'عدد الطلبات على جوجل كتر. استنى دقيقة وجرّب تاني.', fileGone: false };
+  }
+  if (err && /parse range/i.test(err.detail || '')) {
+    var names = (state.tabTitles && state.tabTitles.length) ? state.tabTitles.join('، ') : 'مش قادر أقرا أسماء التابات';
+    return { text: 'جوجل مش لاقي التاب ده في الملف. التابات اللي فيه: ' + names + '.', fileGone: false };
   }
   if (r === 'INVALID_ARGUMENT' || (err && err.status === 400)) {
     var said = (err && err.detail) ? err.detail : (r || 'من غير تفاصيل');
@@ -339,8 +346,49 @@ function openPicker() {
 /* ---------- البيانات ---------- */
 
 function getValues(tab, range) {
-  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab + '!' + range) + '?majorDimension=ROWS')
-    .then(function (body) { return body.values || []; });
+  var one = function (rng) {
+    return api('/' + state.fileId + '/values/' + encodeURIComponent(rng) + '?majorDimension=ROWS')
+      .then(function (body) { return body.values || []; });
+  };
+  return one(tab + '!' + range).catch(function (err) {
+    /* لو جوجل مش عارف يقرا النطاق، بنجرب الشكل اللي بيطلب فيه علامات تنصيص حوالين اسم التاب. */
+    if (err && /parse range/i.test(err.detail || '')) { return one("'" + tab + "'!" + range); }
+    throw err;
+  });
+}
+
+/* أسماء التابات الحقيقية في الملف اللي اتختر، مش اللي مكتوبة في الكود. */
+function getSheetTitles() {
+  return api('/' + state.fileId + '?fields=properties.title,sheets.properties.title').then(function (body) {
+    state.tabTitles = (body.sheets || []).map(function (s) { return (s.properties && s.properties.title) || ''; }).filter(Boolean);
+    return state.tabTitles;
+  });
+}
+
+/* توحيد الاسم للمقارنة: تطويل، وأشكال الشرطة، والمسافات، وعلامات التنصيص. */
+function normName(s) {
+  return String(s || '')
+    .replace(/\u0640/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/['"\u2018\u2019\u201C\u201D]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function pickTab(want, titles) {
+  if (!want) { return null; }
+  if (titles.indexOf(want) !== -1) { return want; }
+  var n = normName(want);
+  for (var i = 0; i < titles.length; i++) {
+    if (normName(titles[i]) === n) { return titles[i]; }
+  }
+  return null;
+}
+
+function resolveTabs() {
+  state.dashTab = pickTab(CONFIG.DASH_TAB, state.tabTitles);
+  state.tasksTab = pickTab(CONFIG.TASKS_TAB, state.tabTitles);
+  return { dash: state.dashTab, tasks: state.tasksTab };
 }
 
 function renderMetrics(rows) {
@@ -387,8 +435,8 @@ function renderTasks(rows) {
 function loadData() {
   if (!state.fileId || !state.token) { return Promise.resolve(); }
   return Promise.all([
-    getValues(CONFIG.DASH_TAB, CONFIG.DASH_RANGE),
-    getValues(CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE)
+    getValues(state.dashTab || CONFIG.DASH_TAB, CONFIG.DASH_RANGE),
+    getValues(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE)
   ]).then(function (out) {
     renderMetrics(out[0]);
     renderTasks(out[1]);
@@ -407,7 +455,8 @@ function nextTaskId(rows) {
 
 function createTask(title, role, output, stamp) {
   var mark = stamp || nowStamp();
-  return getValues(CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE).then(function (rows) {
+  var tasksTab = state.tasksTab || CONFIG.TASKS_TAB;
+  return getValues(tasksTab, CONFIG.TASKS_RANGE).then(function (rows) {
     var body = rows.slice(1).filter(function (r) { return r && r[0]; });
     var last = body.length ? body[body.length - 1] : null;
     /* لو آخر صف هو نفسه اللي كنا بنكتبه (نفس البصمة)، يبقى اتكتب خلاص ومش بنكرره. */
@@ -418,7 +467,7 @@ function createTask(title, role, output, stamp) {
     var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
     /* اسم التاب لوحده في المسار، من غير !A:K: النقطتين اللي جوه النطاق بتتلخبط مع
        الـ:append اللي في آخر المسار. والتاب لوحده نطاق صالح وبيلاقي الجدول من أوله. */
-    var tabPath = encodeURIComponent(CONFIG.TASKS_TAB);
+    var tabPath = encodeURIComponent(tasksTab);
     return api('/' + state.fileId + '/values/' + tabPath +
       ':append?valueInputOption=RAW', {
       method: 'POST',
@@ -440,8 +489,23 @@ function startSession() {
   show('pick', false);
   verifyFile().then(function (ok) {
     if (!ok) { return; }
-    show('board', true);
-    return loadData().catch(fail);
+    return getSheetTitles().then(function (titles) {
+      var got = resolveTabs();
+      var missing = [];
+      if (!got.dash) { missing.push(CONFIG.DASH_TAB); }
+      if (!got.tasks) { missing.push(CONFIG.TASKS_TAB); }
+      if (missing.length) {
+        show('board', false);
+        show('pick', true);
+        setState('الملف مش مطابق');
+        banner('الملف اللي اخترته («' + (state.fileTitle || 'بدون اسم') + '») مفيهوش تاب ' +
+          missing.map(function (m) { return '«' + m + '»'; }).join(' و') +
+          '. التابات اللي فيه: ' + (titles.join('، ') || 'مفيش') + '. اختار جدول الوكالة الصح.', true);
+        return;
+      }
+      show('board', true);
+      return loadData().catch(fail);
+    });
   }).catch(fail);
 }
 
