@@ -4,9 +4,9 @@
 'use strict';
 
 var CONFIG = {
-  CLIENT_ID: '',            // مثال: 1234567890-abc.apps.googleusercontent.com
-  API_KEY: '',              // مفتاح API مقيّد بالرابط وبـPicker + Drive
-  APP_ID: '',               // رقم المشروع (Project number)
+  CLIENT_ID: '566645669698-3gpu5tc9hiskem4k3ilhlc71m740qu0p.apps.googleusercontent.com',            // مثال: 1234567890-abc.apps.googleusercontent.com
+  API_KEY: 'AIzaSyA-ttGDGQxkq_DaoN8Job4FT5_WSAm0x-I',              // مفتاح API مقيّد بالرابط وبـPicker + Drive
+  APP_ID: '566645669698',               // رقم المشروع (Project number)
   SCOPE: 'https://www.googleapis.com/auth/drive.file',
   TASKS_TAB: 'المهام',
   DASH_TAB: 'لوحة-المؤشرات',
