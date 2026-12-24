@@ -41,7 +41,7 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.8.3';
+var APP_V = '0.8.4';
 
 var state = {
   token: null,
@@ -541,6 +541,43 @@ function nextTaskId(rows) {
   return 'TSK-' + String(max + 1).padStart(3, '0');
 }
 
+/* بيكتب صف جديد ويرجّع رقم الصف اللي نزل فيه، من رد جوجل نفسه. */
+function appendRowLocated(tab, row) {
+  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab) + ':append?valueInputOption=RAW', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [row] })
+  }).then(function (body) {
+    var range = (body && body.updates && body.updates.updatedRange) || '';
+    var m = range.match(/![A-Z]+(\d+):/);
+    return { rowIndex: m ? parseInt(m[1], 10) : 0, range: range };
+  });
+}
+
+/* لو معرّفين طلعوا نفس الرقم (جهازين حسبوا نفس "التالي" في نفس اللحظة)،
+   بناخد رقم جديد من قراءة حديثة ونصلّح صفنا احنا، وبعدها نتحقق. محاولة واحدة بس. */
+function ensureUniqueId(tab, range, id, rowIndex, prefix, what) {
+  if (!rowIndex) { return Promise.resolve({ id: id, fixed: false }); }
+  return getValues(tab, range).then(function (rows) {
+    var hits = 0;
+    rows.forEach(function (r) { if (r && String(r[0] || '') === id) { hits++; } });
+    if (hits <= 1) { return { id: id, fixed: false }; }
+    var next = nextIdIn(rows, prefix);
+    return putCell(tab, 'A' + rowIndex, next).then(function () {
+      return getValues(tab, range).then(function (rows2) {
+        var mine = String(((rows2[rowIndex - 1] || [])[0]) || '');
+        var count = 0;
+        rows2.forEach(function (r) { if (r && String(r[0] || '') === next) { count++; } });
+        if (mine !== next || count !== 1) {
+          throw soft('الصف اتكتب بمعرّف مكرر (' + id + ')، وحاولت أصلحه لـ' + next +
+            ' بس مش متأكد إنه اتصلح. افتح تاب ' + what + ' واتأكد قبل ما تعتمد عليه.');
+        }
+        return { id: next, fixed: true };
+      });
+    });
+  });
+}
+
 function createTask(title, role, output, stamp) {
   var mark = stamp || nowStamp();
   var tasksTab = state.tasksTab || CONFIG.TASKS_TAB;
@@ -555,13 +592,12 @@ function createTask(title, role, output, stamp) {
     var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
     /* اسم التاب لوحده في المسار، من غير !A:K: النقطتين اللي جوه النطاق بتتلخبط مع
        الـ:append اللي في آخر المسار. والتاب لوحده نطاق صالح وبيلاقي الجدول من أوله. */
-    var tabPath = encodeURIComponent(tasksTab);
-    return api('/' + state.fileId + '/values/' + tabPath +
-      ':append?valueInputOption=RAW', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ values: [row] })
-    }).then(function () { return { id: id, dup: false, row: row }; });
+    return appendRowLocated(tasksTab, row).then(function (loc) {
+      return ensureUniqueId(tasksTab, CONFIG.TASKS_RANGE, id, loc.rowIndex, 'TSK', 'المهام').then(function (u) {
+        var finalRow = (u.id === id) ? row : [u.id].concat(row.slice(1));
+        return { id: u.id, dup: false, row: finalRow, rowIndex: loc.rowIndex, fixed: u.fixed };
+      });
+    });
   });
 }
 
@@ -1156,11 +1192,10 @@ function createApproval(job) {
     var id = nextApprovalId(rows);
     var row = [id, job.project || '', job.type, job.desc, job.risk || '', job.cost || 0,
       'أحمد (تطبيق الموبايل)', job.date, CONFIG.DECISION_PENDING, ''];
-    return api('/' + state.fileId + '/values/' + encodeURIComponent(tab) + ':append?valueInputOption=RAW', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ values: [row] })
-    }).then(function () { return { id: id, dup: false }; });
+    return appendRowLocated(tab, row).then(function (loc) {
+      return ensureUniqueId(tab, CONFIG.APPROVALS_RANGE, id, loc.rowIndex, 'APR', 'الموافقات')
+        .then(function (u) { return { id: u.id, dup: false, fixed: u.fixed }; });
+    });
   });
 }
 
@@ -1235,7 +1270,7 @@ function submitApproval(e) {
       $('appr-form').reset();
       setApprMsg(res.dup
         ? ('الطلب ده كان اتسجل خلاص: ' + res.id + ' — مش هيتكرر.')
-        : ('اتسجل طلب الموافقة: ' + res.id + ' — حالته «بانتظار القرار». ده طلب، مش قرار ولا تنفيذ.'), false);
+        : ('اتسجل طلب الموافقة: ' + res.id + ' — حالته «بانتظار القرار». ده طلب، مش قرار ولا تنفيذ.' + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
     })
     .catch(function (err) {
       if (err && err.soft) { setApprMsg(err.text, true); return; }
@@ -1277,14 +1312,6 @@ function verifyRow(tab, range, id, nameIndex, name) {
   });
 }
 
-function appendRow(tab, row) {
-  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab) + ':append?valueInputOption=RAW', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ values: [row] })
-  });
-}
-
 function createClient(job) {
   var tab = state.clientsTab;
   return getValues(tab, CONFIG.CLIENTS_RANGE).then(function (rows) {
@@ -1296,7 +1323,10 @@ function createClient(job) {
     var id = nextIdIn(rows, 'CLI');
     var row = [id, job.name, job.activity, job.city, job.source, job.owner,
       job.status, job.contract, job.fee, job.cycle, job.date, job.notes];
-    return appendRow(tab, row).then(function () { return { id: id, dup: false }; });
+    return appendRowLocated(tab, row).then(function (loc) {
+      return ensureUniqueId(tab, CONFIG.CLIENTS_RANGE, id, loc.rowIndex, 'CLI', 'العملاء')
+        .then(function (u) { return { id: u.id, dup: false, fixed: u.fixed }; });
+    });
   });
 }
 
@@ -1311,7 +1341,10 @@ function createProject(job) {
     var id = nextIdIn(rows, 'PRJ');
     var row = [id, job.name, job.client, job.type, job.owner, job.start, job.due,
       job.state, 0, job.budget, 0, ''];
-    return appendRow(tab, row).then(function () { return { id: id, dup: false }; });
+    return appendRowLocated(tab, row).then(function (loc) {
+      return ensureUniqueId(tab, CONFIG.PROJECTS_RANGE, id, loc.rowIndex, 'PRJ', 'المشروعات')
+        .then(function (u) { return { id: u.id, dup: false, fixed: u.fixed }; });
+    });
   }
   if (!job.client) {
     return getValues(tab, CONFIG.PROJECTS_RANGE).then(appendWithId);
@@ -1362,7 +1395,7 @@ function createRowFlow(cfg) {
       cfg.done();
       cfg.msg(res.dup
         ? ('ده كان اتسجل خلاص: ' + res.id + ' — مش هيتكرر.')
-        : ('اتسجل: ' + res.id + ' — ' + job.name), false);
+        : ('اتسجل: ' + res.id + ' — ' + job.name + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
     })
     .catch(function (err) {
       if (err && err.soft) { cfg.msg(err.text, true); return; }
@@ -1576,7 +1609,7 @@ document.addEventListener('DOMContentLoaded', function () {
       })
       .then(function (res) {
         $('form').reset();
-        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة.'), false);
+        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة.' + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
         return loadData().catch(function () {});
       })
       .catch(function (err) {

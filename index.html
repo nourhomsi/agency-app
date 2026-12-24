@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
-<body data-v="0.8.3">
+<body data-v="0.8.4">
 <header class="bar">
   <span class="brand">وكالة</span>
   <span id="state" class="state">…</span>
@@ -185,7 +185,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.8.3 — نسخة أولى للاختبار</span>
+  <span>v0.8.4 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -195,7 +195,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=17', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=18', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
