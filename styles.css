@@ -139,4 +139,8 @@ button.mini {
 .proj-edit select { min-height: 38px; flex: 1 1 140px; }
 .proj-edit p { flex: 1 1 100%; margin: 0; }
 button.mini.ghost { border-color: var(--line); color: var(--ink-2); }
+.out-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.out-edit label { flex: 1 1 100%; margin: 0; }
+.out-edit input { width: 100%; }
+.out-edit p { flex: 1 1 100%; margin: 0; font-size: 12px; }
 .tasks .m.proj { display: block; margin-top: 2px; }

@@ -47,7 +47,7 @@ var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار �
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.9.3';
+var APP_V = '0.9.4';
 
 var state = {
   token: null,
@@ -580,7 +580,12 @@ function renderTasks(rows, links) {
       b.className = 'mini';
       b.type = 'button';
       b.textContent = next.label;
-      b.addEventListener('click', function () { moveTask(item.index, status, next.to, b); });
+      b.addEventListener('click', function () {
+        /* «خلّصها» بيسأل عن اللينك الأول — الإكمال وتسجيل المخرج في خطوة واحدة،
+           ومن غير ما يبقى اللينك إجباري. */
+        if (next.to === 'مكتملة') { openCompletePanel(li, item, b); }
+        else { moveTask(item.index, status, next.to, b); }
+      });
       li.appendChild(b);
     }
     var edit = document.createElement('button');
@@ -589,6 +594,12 @@ function renderTasks(rows, links) {
     edit.textContent = 'غيّر المشروع';
     edit.addEventListener('click', function () { openProjectEditor(li, item, edit); });
     li.appendChild(edit);
+    var outBtn = document.createElement('button');
+    outBtn.className = 'mini ghost';
+    outBtn.type = 'button';
+    outBtn.textContent = 'تعديل المخرج';
+    outBtn.addEventListener('click', function () { openOutputEditor(li, item, outBtn); });
+    li.appendChild(outBtn);
     list.appendChild(li);
   });
 }
@@ -2365,6 +2376,319 @@ function saveClientEdit(cid, snapshot, inputs) {
         return logRow('عميل', cid, 'تعديل', 'الخانات اللي اتغيرت: ' + changed.join('، '));
       }).then(function () {
         return { text: 'اتحفظ تعديل ' + cid + ' — ' + changed.length + ' خانة اتغيرت، والقيم اتقرأت راجعة مطابقة.' };
+      });
+    });
+  }).then(function (res) {
+    state.busy = false;
+    state.writing = false;
+    return res;
+  }, function (err) {
+    state.busy = false;
+    state.writing = false;
+    throw err;
+  });
+}
+
+
+/* ---------- v0.9.4: مخرج المهمة من الموبايل ---------- */
+
+/* خانات المخرج في صف المهمة: F = المخرج المطلوب، J = رابط المخرج. */
+var OUT_OUT_INDEX = 5;
+var OUT_LINK_INDEX = 9;
+
+/* اللينك لازم يكون رابط ويب حقيقي: http/https + دومين فيه نقطة، ومن غير مسافات.
+   ده بيتحقق قبل أي كتابة، ولو مش رابط بنقول للمستخدم ومش بنكتب حاجة. */
+function isWebUrl(text) {
+  var s = String(text === undefined || text === null ? '' : text).trim();
+  if (!s) { return false; }
+  if (!/^https?:\/\//i.test(s)) { return false; }
+  if (/\s/.test(s)) { return false; }
+  var host = s.replace(/^https?:\/\//i, '').split(/[\/?#]/)[0];
+  if (!host || host.indexOf('.') === -1) { return false; }
+  return true;
+}
+
+/* حجز حديث من جهاز تاني = ممنوع نكتب. نفس منطق moveTask. */
+function claimBlocks(row, what) {
+  var held = String(row[11] === undefined || row[11] === null ? '' : row[11]);
+  var age = claimAge(held);
+  var by = claimDevice(held);
+  if (by && by !== deviceId() && age !== null && age >= 0 && age < 120000) {
+    throw soft('حد تاني بيعدّل ' + what + ' دلوقتي (حجز من ' + by + ' قبل ' + Math.max(1, Math.round(age / 1000)) + ' ثانية). مفيش أي تغيير.');
+  }
+}
+
+/* لوحة تعديل المخرج المطلوب واللينك، بتفتح جوه كارت المهمة. */
+function openOutputEditor(li, item, btn) {
+  if (li.querySelector('.out-edit')) { return; }
+  btn.hidden = true;
+  var snapshot = item.row.slice();
+  var wrap = newNode('div', 'out-edit');
+  wrap.appendChild(newNode('p', 'muted', 'المخرج المطلوب هو اللي المفروض يطلع من المهمة. واللينك هو مكان النتيجة نفسها (مستند، ملف، صورة).'));
+  var l1 = document.createElement('label');
+  l1.textContent = 'المخرج المطلوب';
+  var i1 = document.createElement('input');
+  i1.type = 'text';
+  i1.maxLength = 200;
+  i1.value = (snapshot[OUT_OUT_INDEX] === undefined || snapshot[OUT_OUT_INDEX] === null) ? '' : String(snapshot[OUT_OUT_INDEX]);
+  l1.appendChild(i1);
+  wrap.appendChild(l1);
+  var l2 = document.createElement('label');
+  l2.textContent = 'رابط المخرج (لينك)';
+  var i2 = document.createElement('input');
+  i2.type = 'url';
+  i2.inputMode = 'url';
+  i2.placeholder = 'https://';
+  i2.maxLength = 500;
+  i2.value = (snapshot[OUT_LINK_INDEX] === undefined || snapshot[OUT_LINK_INDEX] === null) ? '' : String(snapshot[OUT_LINK_INDEX]);
+  l2.appendChild(i2);
+  wrap.appendChild(l2);
+  var save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'mini';
+  save.textContent = 'حفظ المخرج';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini ghost';
+  cancel.textContent = 'إلغاء';
+  var msg = newNode('p', 'muted', '');
+  wrap.appendChild(save);
+  wrap.appendChild(cancel);
+  wrap.appendChild(msg);
+  li.appendChild(wrap);
+  cancel.addEventListener('click', function () {
+    if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+    btn.hidden = false;
+  });
+  save.addEventListener('click', function () {
+    save.disabled = true;
+    cancel.disabled = true;
+    msg.className = 'muted';
+    msg.textContent = 'بيتحفظ…';
+    saveTaskOutput(item.index, snapshot, i1.value, i2.value).then(function (res) {
+      setTaskMsg(res.text, false);
+      return loadData().catch(function () {});
+    }).catch(function (err) {
+      save.disabled = false;
+      cancel.disabled = false;
+      var text = (err && err.soft) ? err.text : explainWrite(err).text;
+      msg.className = 'muted err';
+      msg.textContent = text;
+      setTaskMsg(text, true);
+    });
+  });
+}
+
+/* لوحة «خلّصها»: اللينك اختياري، والإكمال مش متوقف عليه. */
+function openCompletePanel(li, item, btn) {
+  if (li.querySelector('.out-edit')) { return; }
+  btn.hidden = true;
+  var snapshot = item.row.slice();
+  var status = String(snapshot[7] || '');
+  var wrap = newNode('div', 'out-edit');
+  wrap.appendChild(newNode('p', 'muted', 'لو المهمة طلّعت حاجة (مستند، ملف، صورة) حط اللينك هنا وخلّصها في نفس الخطوة. مش لازم — تقدر تخلّصها من غير لينك.'));
+  var l2 = document.createElement('label');
+  l2.textContent = 'رابط المخرج (اختياري)';
+  var i2 = document.createElement('input');
+  i2.type = 'url';
+  i2.inputMode = 'url';
+  i2.placeholder = 'https://';
+  i2.maxLength = 500;
+  i2.value = (snapshot[OUT_LINK_INDEX] === undefined || snapshot[OUT_LINK_INDEX] === null) ? '' : String(snapshot[OUT_LINK_INDEX]);
+  l2.appendChild(i2);
+  wrap.appendChild(l2);
+  var done = document.createElement('button');
+  done.type = 'button';
+  done.className = 'mini';
+  done.textContent = 'خلّصها';
+  var noLink = document.createElement('button');
+  noLink.type = 'button';
+  noLink.className = 'mini ghost';
+  noLink.textContent = 'خلّصها من غير لينك';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini ghost';
+  cancel.textContent = 'إلغاء';
+  var msg = newNode('p', 'muted', '');
+  wrap.appendChild(done);
+  wrap.appendChild(noLink);
+  wrap.appendChild(cancel);
+  wrap.appendChild(msg);
+  li.appendChild(wrap);
+
+  function close() {
+    if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+    btn.hidden = false;
+  }
+  function go(link) {
+    done.disabled = true;
+    noLink.disabled = true;
+    cancel.disabled = true;
+    msg.className = 'muted';
+    msg.textContent = 'بتتقفل…';
+    completeTask(item.index, String(snapshot[0] || ''), status, link, snapshot).then(function (res) {
+      setTaskMsg(res.text, false);
+      return loadData().catch(function () {});
+    }).catch(function (err) {
+      done.disabled = false;
+      noLink.disabled = false;
+      cancel.disabled = false;
+      var text = (err && err.soft) ? err.text : explainWrite(err).text;
+      msg.className = 'muted err';
+      msg.textContent = text;
+      setTaskMsg(text, true);
+    });
+  }
+  cancel.addEventListener('click', close);
+  noLink.addEventListener('click', function () { go(''); });
+  done.addEventListener('click', function () { go(i2.value); });
+}
+
+/* تعديل F وJ بس. قراءة حديثة ← تأكيد الهوية والقيم القديمة ← حجز ← كتابة الخانات المتغيرة
+   ← قراءة راجعة ومقارنة ← سطر في السجل. أي حاجة مش مطابقة = فشل صريح. */
+function saveTaskOutput(rowIndex, snapshot, wantOut, wantLink) {
+  if (state.busy) { return Promise.reject(soft('فيه عملية شغالة دلوقتي — استنى ثانية وجرب.')); }
+  var tab = state.tasksTab || CONFIG.TASKS_TAB;
+  var taskId = String(snapshot[0] || '').trim();
+  var out = String(wantOut === undefined || wantOut === null ? '' : wantOut).trim();
+  var link = String(wantLink === undefined || wantLink === null ? '' : wantLink).trim();
+  /* التحقق من اللينك قبل أي حاجة تانية: المستخدم لازم يعرف إن اللينك غلط،
+     مش إن فيه مشكلة في الشيت. */
+  if (link && !isWebUrl(link)) {
+    return Promise.reject(soft('«' + link + '» مش رابط ويب كامل. لازم يكون فيه دومين، زي https://drive.google.com/… . مفيش أي حاجة اتكتبت.'));
+  }
+  if (!state.logTab) { return Promise.reject(soft('تاب «سجل-النشاط» مش موجود، ومش هعدّل من غير ما أسجل. مفيش أي تغيير.')); }
+  var beforeOut = String(snapshot[OUT_OUT_INDEX] === undefined || snapshot[OUT_OUT_INDEX] === null ? '' : snapshot[OUT_OUT_INDEX]).trim();
+  var beforeLink = String(snapshot[OUT_LINK_INDEX] === undefined || snapshot[OUT_LINK_INDEX] === null ? '' : snapshot[OUT_LINK_INDEX]).trim();
+  var changed = [];
+  if (!sameValue(out, beforeOut)) { changed.push('المخرج المطلوب'); }
+  if (!sameValue(link, beforeLink)) { changed.push('رابط المخرج'); }
+  if (!changed.length) { return Promise.reject(soft('مفيش أي تغيير — مفيش حاجة اتكتبت.')); }
+  var claim = CONFIG.CLAIM_PREFIX + claimStamp() + ' · ' + deviceId();
+  state.busy = true;
+  state.writing = true;
+  return ensureToken().then(function () {
+    return withAuth(function () {
+      return getValues(tab, 'A' + rowIndex + ':L' + rowIndex).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        if (String(r[0] || '').trim() !== taskId) {
+          throw soft('الصف اتغير — مش لاقي ' + taskId + ' في مكانه. حدّث الصفحة وشوف الشيت.');
+        }
+        if (!sameValue(r[OUT_OUT_INDEX], snapshot[OUT_OUT_INDEX]) || !sameValue(r[OUT_LINK_INDEX], snapshot[OUT_LINK_INDEX])) {
+          throw soft('مخرج ' + taskId + ' اتغير من مكان تاني. مفيش أي حاجة اتكتبت — حدّث الصفحة وشوف قبل ما تعدّل.');
+        }
+        claimBlocks(r, taskId);
+        return putCell(tab, CONFIG.CLAIM_COL + rowIndex, claim);
+      }).then(function () {
+        return readCell(tab, CONFIG.CLAIM_COL + rowIndex).then(function (got) {
+          if (got !== claim) { throw soft('الحجز ماتأكدش — حد تاني حجز الصف في نفس اللحظة. المخرج ماتغيّرش.'); }
+          return changed.indexOf('المخرج المطلوب') !== -1 ? putCell(tab, 'F' + rowIndex, out) : null;
+        });
+      }).then(function () {
+        return changed.indexOf('رابط المخرج') !== -1 ? putCell(tab, 'J' + rowIndex, link) : null;
+      }).then(function () {
+        /* F..L: [0]=F المخرج، [4]=J اللينك، [6]=L الحجز */
+        return getValues(tab, 'F' + rowIndex + ':L' + rowIndex);
+      }).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        var gotOut = (r[0] === undefined || r[0] === null) ? '' : String(r[0]).trim();
+        var gotLink = (r[4] === undefined || r[4] === null) ? '' : String(r[4]).trim();
+        var heldNow = (r[6] === undefined || r[6] === null) ? '' : String(r[6]).trim();
+        var bad = [];
+        if (!sameValue(gotOut, out)) { bad.push('المخرج المطلوب'); }
+        if (!sameValue(gotLink, link)) { bad.push('رابط المخرج'); }
+        if (bad.length) {
+          throw soft('التعديل اتبعت بس مش مطابق في ' + bad.join('، ') + '. مش هقول إنه نجح — افتح الشيت وشوف.');
+        }
+        if (heldNow !== claim) {
+          throw soft('الخانات اتكتبت، بس حد تاني حجز الصف بعدك — افتح الشيت واتأكد.');
+        }
+        return logRow('مهمة', taskId, 'تعديل', 'الخانات اللي اتغيرت: ' + changed.join('، ')).catch(function (e) {
+          if (e && e.soft) { throw e; }
+          throw soft('مخرج ' + taskId + ' اتكتب فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((e && (e.detail || e.reason)) || 'خطأ غير معروف') + '.');
+        });
+      }).then(function () {
+        return { text: 'اتحفظ مخرج ' + taskId + ' — ' + changed.join('، ') + '، والقيم اتقرأت راجعة مطابقة.' };
+      });
+    });
+  }).then(function (res) {
+    state.busy = false;
+    state.writing = false;
+    return res;
+  }, function (err) {
+    state.busy = false;
+    state.writing = false;
+    throw err;
+  });
+}
+
+/* إكمال المهمة، ولو فيه لينك بيتكتب في نفس الخطوة. اللينك اختياري تمامًا:
+   لو فاضي، العمود J ما بيتلمسش (مش بيتمسح). */
+function completeTask(rowIndex, taskId, expected, link, snapshot) {
+  if (state.busy) { return Promise.reject(soft('فيه عملية شغالة دلوقتي — استنى ثانية وجرب.')); }
+  var tab = state.tasksTab || CONFIG.TASKS_TAB;
+  var wantLink = String(link === undefined || link === null ? '' : link).trim();
+  /* نفس الترتيب: اللينك الغلط بيتقال عليه قبل أي كلام عن الشيت. */
+  if (wantLink && !isWebUrl(wantLink)) {
+    return Promise.reject(soft('«' + wantLink + '» مش رابط ويب كامل. لازم يكون فيه دومين، زي https://drive.google.com/… . الحالة ماتغيّرتش ومفيش أي حاجة اتكتبت.'));
+  }
+  if (!state.logTab) { return Promise.reject(soft('تاب «سجل-النشاط» مش موجود، ومش باغيّر حالة من غير ما تتسجل. مفيش أي تغيير.')); }
+  var claim = CONFIG.CLAIM_PREFIX + claimStamp() + ' · ' + deviceId();
+  var statusCell = CONFIG.STATUS_COL + rowIndex;
+  var claimCell = CONFIG.CLAIM_COL + rowIndex;
+  var hadLink = String(snapshot && snapshot[OUT_LINK_INDEX] ? snapshot[OUT_LINK_INDEX] : '').trim();
+  state.busy = true;
+  state.writing = true;
+  return ensureToken().then(function () {
+    return withAuth(function () {
+      return getValues(tab, 'A' + rowIndex + ':L' + rowIndex).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        if (String(r[0] || '').trim() !== taskId) {
+          throw soft('الصف اتغير — مش لاقي ' + taskId + ' في مكانه. حدّث الصفحة وشوف الشيت.');
+        }
+        var now = String(r[7] || '');
+        if (!sameValue(now, expected)) {
+          throw soft('الحالة اتغيّرت قبل ما أكتب: بقت «' + (now || 'فاضية') + '» مش «' + expected + '». مفيش أي تغيير.');
+        }
+        claimBlocks(r, taskId);
+        return putCell(tab, claimCell, claim);
+      }).then(function () {
+        return readCell(tab, claimCell).then(function (got) {
+          if (got !== claim) { throw soft('الحجز ماتأكدش — حد تاني حجز الصف في نفس اللحظة. الحالة ماتغيّرتش.'); }
+          /* اللينك الأول، وبعده الحالة — عشان مايبقاش فيه لحظة مهمة «مكتملة» من غير مخرجها. */
+          return wantLink ? putCell(tab, 'J' + rowIndex, wantLink) : null;
+        });
+      }).then(function () {
+        return putCell(tab, statusCell, 'مكتملة');
+      }).then(function () {
+        /* H..L: [0]=الحالة، [2]=J اللينك، [4]=L الحجز */
+        return getValues(tab, statusCell + ':L' + rowIndex);
+      }).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        var got = (r[0] === undefined || r[0] === null) ? '' : String(r[0]);
+        var gotLink = (r[2] === undefined || r[2] === null) ? '' : String(r[2]).trim();
+        var heldNow = (r[4] === undefined || r[4] === null) ? '' : String(r[4]);
+        if (!sameValue(got, 'مكتملة')) {
+          throw soft('كتبت «مكتملة» بس الشيت رجّع «' + (got || 'فاضي') + '». مش متأكد إنها اتسجلت — افتح الشيت واتأكد.');
+        }
+        if (wantLink && !sameValue(gotLink, wantLink)) {
+          throw soft('الحالة بقت «مكتملة»، بس رابط المخرج مش مطابق (اللي رجع «' + (gotLink || 'فاضي') + '»). افتح الشيت واتأكد.');
+        }
+        if (!wantLink && hadLink && !sameValue(gotLink, hadLink)) {
+          throw soft('الحالة بقت «مكتملة»، بس اللينك القديم اتغيّر من غير ما أطلبه. افتح الشيت وبص.');
+        }
+        if (heldNow !== claim) {
+          throw soft('الحالة اتكتبت «مكتملة»، بس حد تاني حجز الصف بعدك — افتح الشيت وبص على الحالة الحالية.');
+        }
+        var detail = 'من «' + expected + '» إلى «مكتملة»' + (wantLink ? ' · رابط المخرج: ' + wantLink : '');
+        return logRow('مهمة', taskId, 'إكمال', detail).catch(function (e) {
+          if (e && e.soft) { throw e; }
+          throw soft('المهمة بقت «مكتملة» فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((e && (e.detail || e.reason)) || 'خطأ غير معروف') + '.');
+        });
+      }).then(function () {
+        return { text: taskId + ' اتقفلت «مكتملة»' + (wantLink ? ' — ومخرجها اتسجل: ' + wantLink : ' — من غير لينك مخرج.') };
       });
     });
   }).then(function (res) {

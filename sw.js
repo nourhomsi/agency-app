@@ -1,7 +1,7 @@
 /* قشرة التطبيق بس. مفيش أي بيانات جدول بتتخزن هنا.
    استراتيجية: الشبكة الأول دايمًا، والكاش بديل لما النت يقطع بس.
    كده أي نشر جديد بيوصل لأي حد عنده النسخة القديمة، من غير ما يمسح بيانات الموقع. */
-var CACHE = 'agency-shell-v22';
+var CACHE = 'agency-shell-v23';
 var SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
