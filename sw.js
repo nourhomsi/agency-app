@@ -1,7 +1,7 @@
 /* قشرة التطبيق بس. مفيش أي بيانات جدول بتتخزن هنا.
    استراتيجية: الشبكة الأول دايمًا، والكاش بديل لما النت يقطع بس.
    كده أي نشر جديد بيوصل لأي حد عنده النسخة القديمة، من غير ما يمسح بيانات الموقع. */
-var CACHE = 'agency-shell-v14';
+var CACHE = 'agency-shell-v15';
 var SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
@@ -13,11 +13,15 @@ self.addEventListener('install', function (e) {
   );
 });
 
+/* الضمان: أي كاش اسمه غير CACHE بيتمسح عند التنشيط. لو مسح واحد فشل، الباقي بيكمل
+   والعميل بياخد الجديد برضه — يعني قشرة قديمة مايفضلش لها كاش تعيش فيه. */
 self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
-    }).then(function () { return self.clients.claim(); })
+      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) {
+        return caches.delete(k).catch(function () { return false; });
+      }));
+    }).catch(function () { return null; }).then(function () { return self.clients.claim(); })
   );
 });
 

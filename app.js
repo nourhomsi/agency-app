@@ -41,7 +41,7 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.8.0';
+var APP_V = '0.8.1';
 
 var state = {
   token: null,
