@@ -47,7 +47,7 @@ var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار �
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.9.2';
+var APP_V = '0.9.3';
 
 var state = {
   token: null,
@@ -85,11 +85,12 @@ function $(id) { return document.getElementById(id); }
 
 function setState(text) { $('state').textContent = text; }
 
-function banner(text, isError) {
+/* kind: true = خطأ (أحمر) · 'ok' = نجاح (أخضر) · غير كده = تحذير/معلومة (أصفر). */
+function banner(text, kind) {
   var el = $('banner');
   if (!text) { el.hidden = true; return; }
   el.textContent = text;
-  el.className = 'banner' + (isError ? ' err' : '');
+  el.className = 'banner' + (kind === true ? ' err' : (kind === 'ok' ? ' ok' : ''));
   el.hidden = false;
 }
 
@@ -702,6 +703,34 @@ function createTask(title, role, output, stamp, project) {
 var TASK_FIELDS = ['معرّف المهمة', 'معرّف المشروع', 'الدور المسؤول', 'عنوان المهمة', 'المدخلات',
   'المخرج المطلوب', 'تاريخ الاستحقاق', 'الحالة', 'الأولوية', 'رابط المخرج', 'ملاحظات'];
 
+/* مقارنة القيمة مش شكلها.
+   جوجل بترجّع الخلية الرقمية معروضة بشكلها (مثال: «4٬000 ج.م» أو «100%») بينما التطبيق كتب 4000 أو 1.
+   فبنوحّد الطرفين: أرقام عربية → إنجليزية، وشيل رموز العملة والنسبة وفواصل الآلاف والمسافات،
+   ولو الطرفين بقوا أرقام خالصة نقارن القيمة رقميًا؛ غير كده نقارنة نص عادي. */
+function canonValue(v) {
+  var s = String(v === undefined || v === null ? '' : v).trim();
+  s = s.replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+       .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
+  var pct = /%/.test(s);
+  var t = s
+    .replace(/ج\.?\s*م\.?/g, '')
+    .replace(/ر\.?\s*س\.?/g, '')
+    .replace(/EGP|SAR|USD|EUR/gi, '')
+    .replace(/[%\u066C\u066B,\u00A0\u2009\s]/g, function (c) { return c === '\u066B' ? '.' : ''; });
+  if (/^-?\d+(\.\d+)?$/.test(t)) {
+    /* خلية عليها تنسيق نسبة: «40%» معناها 0.4 مخزّنة، فبنقارنها بإنصاف. */
+    return { num: pct ? (Number(t) / 100) : Number(t) };
+  }
+  return { text: s };
+}
+
+function sameValue(a, b) {
+  var A = canonValue(a);
+  var B = canonValue(b);
+  if (A.num !== undefined && B.num !== undefined) { return A.num === B.num; }
+  return A.text === B.text;
+}
+
 /* بيقرا الصف راجع ويقارن كل خانة كتبناها. أي فرق = فشل صريح، مش نجاح. */
 function verifyFields(tab, range, id, row, labels, what) {
   return getValues(tab, range).then(function (rows) {
@@ -714,7 +743,7 @@ function verifyFields(tab, range, id, row, labels, what) {
     for (var i = 0; i < row.length; i++) {
       var want = (row[i] === undefined || row[i] === null) ? '' : String(row[i]);
       var got = (found[i] === undefined || found[i] === null) ? '' : String(found[i]);
-      if (want !== got) {
+      if (!sameValue(want, got)) {
         bad.push((labels[i] || ('خانة ' + (i + 1))) + ': كتبت «' + want + '» واللي رجع «' + got + '»');
       }
     }
@@ -843,7 +872,7 @@ function moveTask(rowIndex, expected, to, btn) {
       var row = rows[rowIndex - 1] || [];
       taskId = String(row[0] || '');
       var now = String(row[7] || '');
-      if (now !== expected) {
+      if (!sameValue(now, expected)) {
         throw soft('الحالة اتغيّرت قبل ما أكتب: بقت «' + (now || 'فاضية') + '» مش «' + expected + '». مفيش أي تغيير، وعملت تحديث للشاشة.');
       }
       var held = String(row[11] || '');
@@ -1022,7 +1051,7 @@ function decideApproval(rowIndex, expected, decision, condition, btn) {
       apprId = String(row[0] || '');
       previousDecision = String(row[9] || '');
       var now = String(row[8] || '');
-      if (now !== expected) {
+      if (!sameValue(now, expected)) {
         throw soft('حالة الموافقة اتغيّرت قبل ما أكتب: بقت «' + (now || 'فاضية') + '» مش «' + expected + '». مفيش أي تغيير.');
       }
       var by = claimDevice(previousDecision);
@@ -1315,10 +1344,10 @@ function verifyCreatedApproval(id, desc) {
     if (!found) {
       throw soft('الطلب اتبعت بس مش لاقيه في الشيت. افتح تاب الموافقات واتأكد قبل ما تعتمد عليه.');
     }
-    if (String(found.row[3] || '') !== desc) {
+    if (!sameValue(found.row[3], desc)) {
       throw soft('الطلب موجود بـ' + id + ' بس الوصف اللي في الشيت مش زي اللي كتبته. افتح الشيت واتأكد.');
     }
-    if (String(found.row[8] || '') !== CONFIG.DECISION_PENDING) {
+    if (!sameValue(found.row[8], CONFIG.DECISION_PENDING)) {
       throw soft('الطلب اتسجل بـ' + id + ' بس حالته «' + (found.row[8] || 'فاضية') + '» مش «بانتظار القرار».');
     }
     return id;
@@ -1414,7 +1443,7 @@ function verifyRow(tab, range, id, nameIndex, name) {
     if (!found) {
       throw soft('الصف اتبعت بس مش لاقيه في الشيت (' + id + '). افتح التاب واتأكد قبل ما تعتمد عليه.');
     }
-    if (name && String(found[nameIndex] || '') !== name) {
+    if (name && !sameValue(found[nameIndex], name)) {
       throw soft('الصف موجود بـ' + id + ' بس الاسم اللي في الشيت مش زي اللي كتبته. افتح الشيت واتأكد.');
     }
     return id;
@@ -2155,7 +2184,7 @@ function changeTaskProject(rowIndex, taskId, expectedProject, nextProject) {
         if (String(r[0] || '').trim() !== taskId) {
           throw soft('الصف اتغير — مش لاقي ' + taskId + ' في مكانه. حدّث الصفحة وشوف الشيت.');
         }
-        if (String(r[1] || '').trim() !== shown) {
+        if (!sameValue(r[1], shown)) {
           throw soft('مشروع ' + taskId + ' اتغير من مكان تاني (بقى «' +
             (String(r[1] || '').trim() || 'بدون مشروع') + '»). حدّث الصفحة وشوف قبل ما تعدّل. مفيش حاجة اتكتبت.');
         }
@@ -2163,7 +2192,7 @@ function changeTaskProject(rowIndex, taskId, expectedProject, nextProject) {
       }).then(function () {
         return readCell(tab, cell);
       }).then(function (got) {
-        if (String(got || '').trim() !== next) {
+        if (!sameValue(got, next)) {
           throw soft('كتبت المشروع في ' + taskId + ' بس اللي رجع من الشيت «' + (got || 'فاضي') + '». مش هقول إنه نجح.');
         }
         return logRow('مهمة', taskId, 'تغيير المشروع',
@@ -2215,6 +2244,7 @@ function openClientEditor(cid) {
   var row = idMap(state.clients)[cid];
   var d = $('client-detail');
   if (!row || !d) { return; }
+  banner('', false);
   var snapshot = row.slice();
   d.textContent = '';
   d.hidden = false;
@@ -2254,6 +2284,9 @@ function openClientEditor(cid) {
     msg.className = 'muted';
     msg.textContent = 'بيتحفظ…';
     saveClientEdit(cid, snapshot, inputs).then(function (res) {
+      /* رسالة النجاح تبان في شريط الصفحة: الشاشة بترجع لتفاصيل العميل، فلو حطيناها في فورم
+         «عميل جديد» اللي في اللوحة مش هيشوفها. */
+      banner(res.text, 'ok');
       setMsgEl('c-msg', res.text, false);
       return loadData().then(function () { openClientDetail(cid); });
     }).catch(function (err) {
@@ -2309,7 +2342,7 @@ function saveClientEdit(cid, snapshot, inputs) {
         CLIENT_FIELDS.forEach(function (f) {
           var now = (r[f.i] === undefined || r[f.i] === null) ? '' : String(r[f.i]).trim();
           var seen = (snapshot[f.i] === undefined || snapshot[f.i] === null) ? '' : String(snapshot[f.i]).trim();
-          if (now !== seen) { moved.push(f.label); }
+          if (!sameValue(now, seen)) { moved.push(f.label); }
         });
         if (moved.length) {
           throw soft('بيانات ' + cid + ' اتغيرت من مكان تاني (' + moved.join('، ') +
@@ -2324,7 +2357,7 @@ function saveClientEdit(cid, snapshot, inputs) {
         CLIENT_FIELDS.forEach(function (f, k) {
           var got = (r[f.i] === undefined || r[f.i] === null) ? '' : String(r[f.i]).trim();
           var exp = (want[k] === undefined || want[k] === null) ? '' : String(want[k]).trim();
-          if (got !== exp) { bad.push(f.label); }
+          if (!sameValue(got, exp)) { bad.push(f.label); }
         });
         if (bad.length) {
           throw soft('التعديل اتبعت بس مش مطابق في ' + bad.length + ' خانة (' + bad.join('، ') + '). مش هقول إنه نجح.');
