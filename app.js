@@ -19,7 +19,8 @@ var CONFIG = {
   DASH_RANGE: 'A1:C30',
   POLL_MS: 60000,
   KEY_FILE_ID: 'agency.fileId',
-  KEY_FILE_TITLE: 'agency.fileTitle'
+  KEY_FILE_TITLE: 'agency.fileTitle',
+  KEY_DEVICE: 'agency.device'
 };
 
 var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غير مكتملة', 'مشروعات مفتوحة'];
@@ -527,6 +528,28 @@ function claimStamp() {
     ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
 
+/* معرّف ثابت للنسخة على الجهاز ده، بيتحفظ مرة واحدة. عشان حجزنا مايمنعناش إحنا. */
+function deviceId() {
+  var id = null;
+  try { id = localStorage.getItem(CONFIG.KEY_DEVICE); } catch (e) { id = null; }
+  if (id) { return id; }
+  var alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  var s = '';
+  for (var i = 0; i < 4; i++) {
+    s += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+  }
+  id = 'جهاز-' + s;
+  try { localStorage.setItem(CONFIG.KEY_DEVICE, id); } catch (e) { /* التخزين مقفول: المعرّف بيفضل في الذاكرة */ }
+  return id;
+}
+
+/* معرّف الجهاز اللي كتب ختم الحجز، أو '' لو الختم من نسخة قديمة من غير معرّف. */
+function claimDevice(text) {
+  var parts = String(text || '').split('·');
+  var last = parts.length ? parts[parts.length - 1].trim() : '';
+  return /^جهاز-[0-9A-Z]{4}$/.test(last) ? last : '';
+}
+
 /* عمر ختم الحجز بالمللي ثانية، ولا null لو الخانة فاضية أو مش ختم. */
 function claimAge(text) {
   var m = String(text || '').match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?/);
@@ -564,7 +587,7 @@ function logMove(taskId, from, to) {
 function moveTask(rowIndex, expected, to, btn) {
   if (state.busy) { return; }
   var tab = state.tasksTab || CONFIG.TASKS_TAB;
-  var claim = CONFIG.CLAIM_PREFIX + claimStamp();
+  var claim = CONFIG.CLAIM_PREFIX + claimStamp() + ' · ' + deviceId();
   var statusCell = CONFIG.STATUS_COL + rowIndex;
   var claimCell = CONFIG.CLAIM_COL + rowIndex;
   var taskId = '';
@@ -587,8 +610,10 @@ function moveTask(rowIndex, expected, to, btn) {
       }
       var held = String(row[11] || '');
       var age = claimAge(held);
-      if (held !== claim && age !== null && age >= 0 && age < 120000) {
-        throw soft('حد تاني بيعدّل المهمة دي دلوقتي (حجز قبل ' + Math.max(1, Math.round(age / 1000)) + ' ثانية). مفيش أي تغيير.');
+      var by = claimDevice(held);
+      /* حجز من جهاز تاني حديث = يرفض. حجز من الجهاز ده نفسه = مايمنعش. */
+      if (by && by !== deviceId() && age !== null && age >= 0 && age < 120000) {
+        throw soft('حد تاني بيعدّل المهمة دي دلوقتي (حجز من ' + by + ' قبل ' + Math.max(1, Math.round(age / 1000)) + ' ثانية). مفيش أي تغيير.');
       }
       return putCell(tab, claimCell, claim);
     }).then(function () {
