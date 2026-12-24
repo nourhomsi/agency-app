@@ -41,7 +41,7 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.8.1';
+var APP_V = '0.8.2';
 
 var state = {
   token: null,
@@ -561,7 +561,33 @@ function createTask(title, role, output, stamp) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values: [row] })
-    }).then(function () { return { id: id, dup: false }; });
+    }).then(function () { return { id: id, dup: false, row: row }; });
+  });
+}
+
+var TASK_FIELDS = ['معرّف المهمة', 'معرّف المشروع', 'الدور المسؤول', 'عنوان المهمة', 'المدخلات',
+  'المخرج المطلوب', 'تاريخ الاستحقاق', 'الحالة', 'الأولوية', 'رابط المخرج', 'ملاحظات'];
+
+/* بيقرا الصف راجع ويقارن كل خانة كتبناها. أي فرق = فشل صريح، مش نجاح. */
+function verifyFields(tab, range, id, row, labels, what) {
+  return getValues(tab, range).then(function (rows) {
+    var found = null;
+    rows.forEach(function (r) { if (r && String(r[0] || '') === id) { found = r; } });
+    if (!found) {
+      throw soft('الصف اتبعت بس مش لاقيه في الشيت (' + id + '). افتح تاب ' + what + ' واتأكد قبل ما تعتمد عليه.');
+    }
+    var bad = [];
+    for (var i = 0; i < row.length; i++) {
+      var want = (row[i] === undefined || row[i] === null) ? '' : String(row[i]);
+      var got = (found[i] === undefined || found[i] === null) ? '' : String(found[i]);
+      if (want !== got) {
+        bad.push((labels[i] || ('خانة ' + (i + 1))) + ': كتبت «' + want + '» واللي رجع «' + got + '»');
+      }
+    }
+    if (bad.length) {
+      throw soft('الصف اتكتب بـ' + id + ' بس مش مطابق في ' + bad.length + ' خانة — ' + bad.join(' · ') + '. مش هقول إنه نجح.');
+    }
+    return id;
   });
 }
 
@@ -1527,14 +1553,21 @@ document.addEventListener('DOMContentLoaded', function () {
     /* ensureToken لازم يتنادى هنا، جوّه لمسة المستخدم، قبل أي انتظار. */
     ensureToken()
       .then(function () {
-        return withAuth(function () { return createTask(job.title, job.role, job.out, job.stamp); });
+        return withAuth(function () {
+          return createTask(job.title, job.role, job.out, job.stamp).then(function (res) {
+            if (res.dup) { return res; }
+            return verifyFields(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE, res.id, res.row, TASK_FIELDS, 'المهام')
+              .then(function () { return res; });
+          });
+        });
       })
       .then(function (res) {
         $('form').reset();
-        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id), false);
+        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة.'), false);
         return loadData().catch(function () {});
       })
       .catch(function (err) {
+        if (err && err.soft) { setFormMsg(err.text, true); return; }
         var info = explainWrite(err);
         setFormMsg(info.text, true);
         if (info.needAuth) { showRenew(true); }
