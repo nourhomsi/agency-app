@@ -90,3 +90,30 @@ APP_ID: '...',      // رقم المشروع من IAM & Admin ← Settings
 - **«خروج»** جوه التطبيق: بيمسح `agency.fileId` و`agency.fileTitle`، وبيلغي التوكن عند جوجل.
 - **مسح كامل**: من إعدادات المتصفح ← بيانات الموقع (Site data) للرابط `nourhomsi.github.io`. ده بيمسح الأربعة كلهم، وبعدها هيسألك تختار الملف تاني.
 - بعد المسح `agency.device` بيتولد من جديد، وده طبيعي. أثره الوحيد إن ختم حجز قديم من نفس الجهاز مش هيتعرف عليه كحجزك، فيستنى دقيقتين بالكتير.
+
+## الصلاحيات وإعدادات جوجل كلاود
+
+### اللي التطبيق بيطلبه فعلًا
+
+- **نطاق واحد بس**: `https://www.googleapis.com/auth/drive.file`. معناه: الملفات اللي التطبيق عملها أو اللي إنت اخترتها بنفسك من الـPicker. مش باقي الـDrive، ومفيش Gmail ولا ملفات تانية.
+- **مفيش أي API تاني**: كل قراءة وكتابة بتروح على `sheets.googleapis.com/v4/spreadsheets` بالتوكن. التطبيق مابيكلمش Drive API ولا أي خدمة تانية.
+- **التوكن**: بيتجاب من Google Identity Services في المتصفح (public client). مفيش client secret في الكود، ومفيش refresh token بيتخزن.
+- **مفتاح الـAPI**: مستخدم في مكان واحد بس — `setDeveloperKey` في الـPicker. مش بيدخل في أي قراءة أو كتابة للشيت.
+
+القيم التلاتة اللي في أول `app.js` (`CLIENT_ID` و`API_KEY` و`APP_ID`) قيم عمومية بتظهر في المتصفح بطبيعتها. الأمان فيها جاي من التقييد في الكونسول، مش من إخفائها.
+
+### اللي لازم يتظبط في كونسول جوجل كلاود
+
+1. **APIs & Services ← Enabled APIs**: يكون مفعّل **Google Sheets API** و**Google Drive API** و**Google Picker API**.
+2. **مفتاح الـAPI ← Application restrictions**: `HTTP referrers`، والمواقع: `https://nourhomsi.github.io/*` و`https://docs.google.com/*`.
+3. **نفس المفتاح ← API restrictions**: `Restrict key` ← **Google Picker API** و**Google Drive API** بس. **Sheets API مش بتتحط هنا** — التطبيق بيستخدم التوكن مش المفتاح، وتقييد المفتاح على الاتنين دول هو اللي بيمنعه إنه يقرا أي شيت.
+4. **OAuth client (Web application) ← Authorized JavaScript origins**: `https://nourhomsi.github.io` — من غير مسار ومن غير سلاش في الآخر.
+5. **OAuth consent screen**: `External` و`Testing`، وإنت مضاف في `Test users`، والنطاق الظاهر `.../auth/drive.file`.
+6. **IAM & Admin ← Settings ← Project number**: لازم يساوي `566645669698`، وهو نفس `APP_ID` في الكود.
+7. **Credentials**: مفيش غير الـOAuth client والـAPI key. لو فيه service account أو مفتاح JSON قديم مش مستخدم، يتمسح.
+
+### إزاي تتأكد إن ده شغال
+
+افتح `https://nourhomsi.github.io/agency-app/` من نافذة خاصة (مفيش تخزين قديم): تسجيل الدخول ← تحذير «تطبيق غير موثّق» ← الـPicker يفتح ويلاقي ملف الوكالة ← تختاره ← لوحة المؤشرات تحمّل أرقامها.
+
+لو المفتاح مقيّد غلط، الـPicker بيفشل قبل ما توصل للملف. ولو النطاق أو الـorigin غلط، الدخول نفسه بيرجع بخطأ في الكونسول قبل أي قراءة.
