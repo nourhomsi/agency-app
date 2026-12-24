@@ -19,7 +19,7 @@ var CONFIG = {
   README_TAB: 'اقرأني',
   CLIENTS_TAB: 'العملاء',
   PROJECTS_TAB: 'المشروعات',
-  CLIENTS_RANGE: 'A1:L200',
+  CLIENTS_RANGE: 'A1:N200',
   PROJECTS_RANGE: 'A1:L200',
   APPROVALS_DICT_KEY: 'أنواع الموافقة',
   APPROVALS_RANGE: 'A1:J50',
@@ -47,7 +47,7 @@ var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار �
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.9.1';
+var APP_V = '0.9.2';
 
 var state = {
   token: null,
@@ -793,6 +793,15 @@ function putCell(tab, cell, value) {
   });
 }
 
+/* كتابة صف كامل في نطاق واحد (بيستخدمها تعديل بيانات العميل: من B لـL، والمعرّف في A ما بيتلمسش). */
+function writeRow(tab, range, values) {
+  return api('/' + state.fileId + '/values/' + encodeURIComponent(tab + '!' + range) + '?valueInputOption=RAW', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [values] })
+  });
+}
+
 function readCell(tab, cell) {
   return getValues(tab, cell).then(function (rows) {
     return (rows && rows[0] && rows[0][0] !== undefined) ? String(rows[0][0]) : '';
@@ -1422,7 +1431,8 @@ function createClient(job) {
     }
     var id = nextIdIn(rows, 'CLI');
     var row = [id, job.name, job.activity, job.city, job.source, job.owner,
-      job.status, job.contract, job.fee, job.cycle, job.date, job.notes];
+      job.status, job.contract, job.fee, job.cycle, job.date, job.notes,
+      job.phone || '', job.email || ''];
     return appendRowLocated(tab, row).then(function (loc) {
       return ensureUniqueId(tab, CONFIG.CLIENTS_RANGE, id, loc.rowIndex, 'CLI', 'العملاء')
         .then(function (u) { return { id: u.id, dup: false, fixed: u.fixed }; });
@@ -1534,7 +1544,9 @@ function submitClient(e) {
         fee: fee,
         cycle: $('c-cycle').value.trim(),
         date: todayISO(),
-        notes: $('c-notes').value.trim()
+        notes: $('c-notes').value.trim(),
+        phone: $('c-phone') ? $('c-phone').value.trim() : '',
+        email: $('c-email') ? $('c-email').value.trim() : ''
       };
     },
     create: createClient,
@@ -2020,7 +2032,9 @@ function openClientDetail(cid) {
     ['قيمة الاشتراك الشهري', (c[8] === undefined || c[8] === null || c[8] === '') ? '' : (String(c[8]) + ' ج.م')],
     ['دورة الفوترة', c[9]],
     ['تاريخ الإضافة', c[10]],
-    ['ملاحظات', c[11]]
+    ['ملاحظات', c[11]],
+    ['التليفون', c[12]],
+    ['الإيميل', c[13]]
   ];
   var dl = document.createElement('dl');
   dl.className = 'dl';
@@ -2046,6 +2060,12 @@ function openClientDetail(cid) {
       d.appendChild(box);
     });
   }
+  var edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'mini';
+  edit.textContent = 'تعديل بيانات العميل';
+  edit.addEventListener('click', function () { openClientEditor(cid); });
+  d.appendChild(edit);
   var back = document.createElement('button');
   back.type = 'button';
   back.className = 'mini ghost';
@@ -2150,6 +2170,168 @@ function changeTaskProject(rowIndex, taskId, expectedProject, nextProject) {
           'من «' + (shown || 'بدون مشروع') + '» إلى «' + (next || 'بدون مشروع') + '»');
       }).then(function () {
         return { text: 'اتغير مشروع ' + taskId + ' لـ«' + (next ? (projectName(next) || next) : 'بدون مشروع') + '».' };
+      });
+    });
+  }).then(function (res) {
+    state.busy = false;
+    state.writing = false;
+    return res;
+  }, function (err) {
+    state.busy = false;
+    state.writing = false;
+    throw err;
+  });
+}
+
+
+/* ---------- v0.9.2: تعديل بيانات عميل موجود ---------- */
+
+/* الخانات القابلة للتعديل: العمود B → L. المعرّف في A مش هنا، فمستحيل يتغيّر. */
+var CLIENT_FIELDS = [
+  { i: 1, label: 'اسم العميل', type: 'text', max: 120, required: true },
+  { i: 2, label: 'النشاط', type: 'text', max: 120 },
+  { i: 3, label: 'المدينة', type: 'text', max: 60 },
+  { i: 4, label: 'مصدر العميل', type: 'text', max: 60 },
+  { i: 5, label: 'المسؤول', type: 'text', max: 60 },
+  { i: 6, label: 'حالة العميل', type: 'text', max: 40 },
+  { i: 7, label: 'نوع التعاقد', type: 'text', max: 60 },
+  { i: 8, label: 'قيمة الاشتراك الشهري (ج.م)', type: 'number' },
+  { i: 9, label: 'دورة الفوترة', type: 'text', max: 40 },
+  { i: 10, label: 'تاريخ الإضافة', type: 'text', max: 20 },
+  { i: 11, label: 'ملاحظات', type: 'text', max: 300 },
+  { i: 12, label: 'التليفون', type: 'text', max: 40 },
+  { i: 13, label: 'الإيميل', type: 'text', max: 120 }
+];
+
+function clientRowIndex(cid) {
+  var body = bodyRows(state.clients);
+  for (var k = 0; k < body.length; k++) {
+    if (String(body[k].row[0]).trim() === cid) { return body[k].index; }
+  }
+  return 0;
+}
+
+function openClientEditor(cid) {
+  var row = idMap(state.clients)[cid];
+  var d = $('client-detail');
+  if (!row || !d) { return; }
+  var snapshot = row.slice();
+  d.textContent = '';
+  d.hidden = false;
+  var wrap = $('clients-list-wrap');
+  if (wrap) { wrap.hidden = true; }
+  d.appendChild(newNode('h2', 'sub', 'تعديل بيانات العميل'));
+  d.appendChild(newNode('p', 'muted', 'المعرّف: ' + cid + ' — مش قابل للتغيير.'));
+  var inputs = [];
+  CLIENT_FIELDS.forEach(function (f) {
+    var lab = document.createElement('label');
+    lab.textContent = f.label;
+    var inp = document.createElement('input');
+    inp.type = f.type === 'number' ? 'number' : 'text';
+    if (f.type === 'number') { inp.min = '0'; inp.step = '1'; inp.inputMode = 'numeric'; }
+    if (f.max) { inp.maxLength = f.max; }
+    var cur = (snapshot[f.i] === undefined || snapshot[f.i] === null) ? '' : String(snapshot[f.i]);
+    inp.value = cur;
+    lab.appendChild(inp);
+    d.appendChild(lab);
+    inputs.push(inp);
+  });
+  var msg = newNode('p', 'muted', '');
+  var save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'primary';
+  save.textContent = 'حفظ التعديل';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini ghost';
+  cancel.textContent = 'إلغاء';
+  d.appendChild(save);
+  d.appendChild(cancel);
+  d.appendChild(msg);
+  cancel.addEventListener('click', function () { openClientDetail(cid); });
+  save.addEventListener('click', function () {
+    save.disabled = true;
+    msg.className = 'muted';
+    msg.textContent = 'بيتحفظ…';
+    saveClientEdit(cid, snapshot, inputs).then(function (res) {
+      setMsgEl('c-msg', res.text, false);
+      return loadData().then(function () { openClientDetail(cid); });
+    }).catch(function (err) {
+      save.disabled = false;
+      var text = (err && err.soft) ? err.text : explainWrite(err).text;
+      msg.className = 'muted err';
+      msg.textContent = text;
+      setMsgEl('c-msg', text, true);
+    });
+  });
+}
+
+function saveClientEdit(cid, snapshot, inputs) {
+  if (state.busy) { return Promise.reject(soft('فيه عملية شغالة دلوقتي — استنى ثانية وجرب.')); }
+  if (!state.logTab) { return Promise.reject(soft('تاب «سجل-النشاط» مش موجود، ومش هعدّل من غير ما أسجل. مفيش أي تغيير.')); }
+  var rowIndex = clientRowIndex(cid);
+  if (!rowIndex) { return Promise.reject(soft('مش لاقي ' + cid + ' في القايمة اللي على الشاشة. حدّث الصفحة وجرب.')); }
+  var tab = state.clientsTab || CONFIG.CLIENTS_TAB;
+
+  var badFee = false;
+  var want = CLIENT_FIELDS.map(function (f, k) {
+    var raw = String(inputs[k].value || '').trim();
+    if (f.type === 'number') {
+      var n = numOr0(raw);
+      if (n === null) { badFee = true; return 0; }
+      return n;
+    }
+    return raw;
+  });
+  if (badFee) {
+    return Promise.reject(soft('قيمة الاشتراك لازم تكون رقم ٠ أو أكتر. مفيش حاجة اتكتبت.'));
+  }
+  if (!String(want[0] || '').trim()) { return Promise.reject(soft('اسم العميل مطلوب.')); }
+
+  var changed = [];
+  CLIENT_FIELDS.forEach(function (f, k) {
+    var before = (snapshot[f.i] === undefined || snapshot[f.i] === null) ? '' : String(snapshot[f.i]).trim();
+    var after = String(want[k] === undefined || want[k] === null ? '' : want[k]).trim();
+    if (before !== after) { changed.push(f.label); }
+  });
+  if (!changed.length) { return Promise.reject(soft('مفيش أي تغيير — مفيش حاجة اتكتبت.')); }
+
+  state.busy = true;
+  state.writing = true;
+  return ensureToken().then(function () {
+    return withAuth(function () {
+      return getValues(tab, 'A' + rowIndex + ':N' + rowIndex).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        if (String(r[0] || '').trim() !== cid) {
+          throw soft('الصف اتغير — مش لاقي ' + cid + ' في مكانه. حدّث الصفحة وشوف الشيت.');
+        }
+        var moved = [];
+        CLIENT_FIELDS.forEach(function (f) {
+          var now = (r[f.i] === undefined || r[f.i] === null) ? '' : String(r[f.i]).trim();
+          var seen = (snapshot[f.i] === undefined || snapshot[f.i] === null) ? '' : String(snapshot[f.i]).trim();
+          if (now !== seen) { moved.push(f.label); }
+        });
+        if (moved.length) {
+          throw soft('بيانات ' + cid + ' اتغيرت من مكان تاني (' + moved.join('، ') +
+            '). مفيش أي حاجة اتكتبت — حدّث الصفحة وشوف قبل ما تعدّل.');
+        }
+        return writeRow(tab, 'B' + rowIndex + ':N' + rowIndex, want);
+      }).then(function () {
+        return getValues(tab, 'A' + rowIndex + ':N' + rowIndex);
+      }).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        var bad = [];
+        CLIENT_FIELDS.forEach(function (f, k) {
+          var got = (r[f.i] === undefined || r[f.i] === null) ? '' : String(r[f.i]).trim();
+          var exp = (want[k] === undefined || want[k] === null) ? '' : String(want[k]).trim();
+          if (got !== exp) { bad.push(f.label); }
+        });
+        if (bad.length) {
+          throw soft('التعديل اتبعت بس مش مطابق في ' + bad.length + ' خانة (' + bad.join('، ') + '). مش هقول إنه نجح.');
+        }
+        return logRow('عميل', cid, 'تعديل', 'الخانات اللي اتغيرت: ' + changed.join('، '));
+      }).then(function () {
+        return { text: 'اتحفظ تعديل ' + cid + ' — ' + changed.length + ' خانة اتغيرت، والقيم اتقرأت راجعة مطابقة.' };
       });
     });
   }).then(function (res) {

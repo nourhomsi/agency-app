@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
-<body data-v="0.9.1">
+<body data-v="0.9.2">
 <header class="bar">
   <span class="brand">وكالة</span>
   <span id="state" class="state">…</span>
@@ -176,6 +176,12 @@
           <label>ملاحظات
             <input id="c-notes" type="text" maxlength="300">
           </label>
+          <label>التليفون
+            <input id="c-phone" type="text" maxlength="40" inputmode="tel" placeholder="مثال: 0100 000 0000">
+          </label>
+          <label>الإيميل
+            <input id="c-email" type="text" maxlength="120" inputmode="email" placeholder="name@example.com">
+          </label>
           <button class="primary" type="submit">أضف العميل</button>
           <p id="c-msg" class="muted" role="status"></p>
         </form>
@@ -223,7 +229,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.9.1 — نسخة أولى للاختبار</span>
+  <span>v0.9.2 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -233,7 +239,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=20', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=21', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
