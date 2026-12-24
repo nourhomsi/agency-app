@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
-<body data-v="0.8.4">
+<body data-v="0.9.1">
 <header class="bar">
   <span class="brand">وكالة</span>
   <span id="state" class="state">…</span>
@@ -40,152 +40,190 @@
   </section>
 
   <section id="board" hidden>
-    <div class="card">
-      <h2>الأرقام</h2>
-      <div id="metrics" class="metrics"></div>
-      <p id="file-line" class="muted"></p>
+    <nav id="tabs" class="tabs">
+      <button class="tab on" type="button" data-view="board">اللوحة</button>
+      <button class="tab" type="button" data-view="tasks">المهام</button>
+      <button class="tab" type="button" data-view="projects">المشروعات</button>
+      <button class="tab" type="button" data-view="clients">العملاء</button>
+    </nav>
+
+    <div id="view-board">
+      <div class="card">
+        <h2>الأرقام</h2>
+        <div id="metrics" class="metrics"></div>
+        <p class="muted note">الأرقام دي محسوبة من صفوف الشيت نفسها (العملاء والمشروعات والمهام والموافقات)، بنفس تعريف معادلات «لوحة-المؤشرات». لو خلية في اللوحة اختلفت عن الحساب، بيظهر تنبيه تحتها.</p>
+        <p id="metric-warn" class="banner err" hidden></p>
+        <p id="file-line" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <h2>الموافقات</h2>
+        <p id="appr-count" class="muted"></p>
+        <p class="muted note">القرار هنا سجل لقرارك — مش تنفيذ. الموافقة مابتشغّلش ولا بتنشر ولا بتصرف أي حاجة.</p>
+        <div id="approvals" class="apprs"></div>
+        <p id="appr-msg" class="muted" role="status"></p>
+        <form id="appr-form" class="appr-form">
+          <h2 class="sub">طلب موافقة جديد</h2>
+          <label>النوع
+            <select id="a-type"></select>
+          </label>
+          <p id="a-type-msg" class="muted" hidden></p>
+          <label>الوصف
+            <input id="a-desc" type="text" required maxlength="300" placeholder="مثال: نشر ٤ قطع على حساب العميل">
+          </label>
+          <label>المخاطر
+            <input id="a-risk" type="text" maxlength="300" placeholder="مثال: المحتوى لسه محتاج موافقة العميل">
+          </label>
+          <label>التكلفة التقديرية (ج.م)
+            <input id="a-cost" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+          </label>
+          <label>المشروع
+            <select id="a-project"></select>
+          </label>
+          <button class="primary" type="submit">أرسل طلب الموافقة</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>مهمة جديدة</h2>
+        <form id="form">
+          <label>عنوان المهمة
+            <input id="f-title" type="text" required maxlength="200" placeholder="مثال: خطة محتوى شهر يناير">
+          </label>
+          <label>المشروع
+            <select id="f-project"></select>
+          </label>
+          <label>الدور المسؤول
+            <select id="f-role">
+              <option>مدير الوكالة</option>
+              <option>باحث السوق والاستراتيجية</option>
+              <option>الإبداع والمحتوى</option>
+              <option>الحملات والنمو</option>
+              <option>التحليل والأداء</option>
+            </select>
+          </label>
+          <label>المخرج المطلوب
+            <input id="f-out" type="text" maxlength="200" placeholder="مثال: خطة محتوى ٤ أسابيع">
+          </label>
+          <button class="primary" type="submit">أضف المهمة</button>
+          <p id="form-msg" class="muted" role="status"></p>
+          <button id="btn-renew2" class="primary" type="button" hidden>تحديث الدخول</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>مشروع جديد</h2>
+        <form id="proj-form">
+          <label>اسم المشروع
+            <input id="p-name" type="text" required maxlength="120" placeholder="مثال: إطلاق حملة يناير">
+          </label>
+          <label>معرّف العميل
+            <input id="p-client" type="text" maxlength="20" placeholder="CLI-001">
+          </label>
+          <label>النوع
+            <input id="p-type" type="text" maxlength="60" placeholder="مشروع مستقل">
+          </label>
+          <label>المسؤول
+            <input id="p-owner" type="text" maxlength="60" value="مدير الوكالة">
+          </label>
+          <label>تاريخ البداية
+            <input id="p-start" type="date">
+          </label>
+          <label>تاريخ التسليم
+            <input id="p-due" type="date">
+          </label>
+          <label>الحالة
+            <select id="p-state"></select>
+          </label>
+          <label>ميزانية الإعلان المخططة (ج.م)
+            <input id="p-budget" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+          </label>
+          <button class="primary" type="submit">أضف المشروع</button>
+          <p id="p-msg" class="muted" role="status"></p>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>عميل جديد</h2>
+        <form id="cli-form">
+          <label>اسم العميل
+            <input id="c-name" type="text" required maxlength="120" placeholder="مثال: محمصة الرصيف">
+          </label>
+          <label>النشاط
+            <input id="c-activity" type="text" maxlength="120" placeholder="مثال: محمصة قهوة وبيع أونلاين">
+          </label>
+          <label>المدينة
+            <input id="c-city" type="text" maxlength="60" placeholder="القاهرة">
+          </label>
+          <label>مصدر العميل
+            <input id="c-source" type="text" maxlength="60" placeholder="مثال: توصية">
+          </label>
+          <label>المسؤول
+            <input id="c-owner" type="text" maxlength="60" value="مدير الوكالة">
+          </label>
+          <label>حالة العميل
+            <input id="c-status" type="text" maxlength="40" placeholder="مثال: نشط">
+          </label>
+          <label>نوع التعاقد
+            <input id="c-contract" type="text" maxlength="60" placeholder="مثال: مشروع مستقل">
+          </label>
+          <label>قيمة الاشتراك الشهري (ج.م)
+            <input id="c-fee" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+          </label>
+          <label>دورة الفوترة
+            <input id="c-cycle" type="text" maxlength="40" placeholder="مثال: غير منطبق">
+          </label>
+          <label>ملاحظات
+            <input id="c-notes" type="text" maxlength="300">
+          </label>
+          <button class="primary" type="submit">أضف العميل</button>
+          <p id="c-msg" class="muted" role="status"></p>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>الإشعارات</h2>
+        <p class="muted note">الإشعارات بتوصل وقت التطبيق مفتوح أو في الخلفية. لو قفلت التطبيق خالص مش هتوصل — ده حد المتصفح، مش التطبيق.</p>
+        <button id="btn-notify" class="primary" type="button">فعّل الإشعارات</button>
+        <p id="notify-msg" class="muted" role="status"></p>
+      </div>
     </div>
 
-    <div class="card">
-      <h2>الموافقات</h2>
-      <p id="appr-count" class="muted"></p>
-      <p class="muted note">القرار هنا سجل لقرارك — مش تنفيذ. الموافقة مابتشغّلش ولا بتنشر ولا بتصرف أي حاجة.</p>
-      <div id="approvals" class="apprs"></div>
-      <p id="appr-msg" class="muted" role="status"></p>
-      <form id="appr-form" class="appr-form">
-        <h2 class="sub">طلب موافقة جديد</h2>
-        <label>النوع
-          <select id="a-type"></select>
+    <div id="view-tasks" hidden>
+      <div class="card">
+        <h2>المهام</h2>
+        <label>تصفية بالمشروع
+          <select id="task-filter"></select>
         </label>
-        <p id="a-type-msg" class="muted" hidden></p>
-        <label>الوصف
-          <input id="a-desc" type="text" required maxlength="300" placeholder="مثال: نشر ٤ قطع على حساب العميل">
-        </label>
-        <label>المخاطر
-          <input id="a-risk" type="text" maxlength="300" placeholder="مثال: المحتوى لسه محتاج موافقة العميل">
-        </label>
-        <label>التكلفة التقديرية (ج.م)
-          <input id="a-cost" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
-        </label>
-        <label>معرّف المشروع
-          <input id="a-project" type="text" maxlength="30" placeholder="PRJ-001">
-        </label>
-        <button class="primary" type="submit">أرسل طلب الموافقة</button>
-      </form>
+        <ul id="tasks" class="tasks"></ul>
+        <p id="tasks-empty" class="muted" hidden>مفيش مهام لسه.</p>
+        <p id="tasks-more" class="muted" hidden></p>
+        <p id="task-msg" class="muted" role="status"></p>
+      </div>
     </div>
 
-    <div class="card">
-      <h2>مهمة جديدة</h2>
-      <form id="form">
-        <label>عنوان المهمة
-          <input id="f-title" type="text" required maxlength="200" placeholder="مثال: خطة محتوى شهر يناير">
-        </label>
-        <label>الدور المسؤول
-          <select id="f-role">
-            <option>مدير الوكالة</option>
-            <option>باحث السوق والاستراتيجية</option>
-            <option>الإبداع والمحتوى</option>
-            <option>الحملات والنمو</option>
-            <option>التحليل والأداء</option>
-          </select>
-        </label>
-        <label>المخرج المطلوب
-          <input id="f-out" type="text" maxlength="200" placeholder="مثال: خطة محتوى ٤ أسابيع">
-        </label>
-        <button class="primary" type="submit">أضف المهمة</button>
-        <p id="form-msg" class="muted" role="status"></p>
-        <button id="btn-renew2" class="primary" type="button" hidden>تحديث الدخول</button>
-      </form>
+    <div id="view-projects" hidden>
+      <div id="projects-list-wrap" class="card">
+        <h2>المشروعات</h2>
+        <div id="projects" class="row-cards"></div>
+        <p id="projects-empty" class="muted" hidden>مفيش مشروعات مسجلة.</p>
+      </div>
+      <div id="project-detail" class="card" hidden></div>
     </div>
 
-    <div class="card">
-      <h2>مشروع جديد</h2>
-      <form id="proj-form">
-        <label>اسم المشروع
-          <input id="p-name" type="text" required maxlength="120" placeholder="مثال: إطلاق حملة يناير">
-        </label>
-        <label>معرّف العميل
-          <input id="p-client" type="text" maxlength="20" placeholder="CLI-001">
-        </label>
-        <label>النوع
-          <input id="p-type" type="text" maxlength="60" placeholder="مشروع مستقل">
-        </label>
-        <label>المسؤول
-          <input id="p-owner" type="text" maxlength="60" value="مدير الوكالة">
-        </label>
-        <label>تاريخ البداية
-          <input id="p-start" type="date">
-        </label>
-        <label>تاريخ التسليم
-          <input id="p-due" type="date">
-        </label>
-        <label>الحالة
-          <select id="p-state"></select>
-        </label>
-        <label>ميزانية الإعلان المخططة (ج.م)
-          <input id="p-budget" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
-        </label>
-        <button class="primary" type="submit">أضف المشروع</button>
-        <p id="p-msg" class="muted" role="status"></p>
-      </form>
-    </div>
-
-    <div class="card">
-      <h2>عميل جديد</h2>
-      <form id="cli-form">
-        <label>اسم العميل
-          <input id="c-name" type="text" required maxlength="120" placeholder="مثال: محمصة الرصيف">
-        </label>
-        <label>النشاط
-          <input id="c-activity" type="text" maxlength="120" placeholder="مثال: محمصة قهوة وبيع أونلاين">
-        </label>
-        <label>المدينة
-          <input id="c-city" type="text" maxlength="60" placeholder="القاهرة">
-        </label>
-        <label>مصدر العميل
-          <input id="c-source" type="text" maxlength="60" placeholder="مثال: توصية">
-        </label>
-        <label>المسؤول
-          <input id="c-owner" type="text" maxlength="60" value="مدير الوكالة">
-        </label>
-        <label>حالة العميل
-          <input id="c-status" type="text" maxlength="40" placeholder="مثال: نشط">
-        </label>
-        <label>نوع التعاقد
-          <input id="c-contract" type="text" maxlength="60" placeholder="مثال: مشروع مستقل">
-        </label>
-        <label>قيمة الاشتراك الشهري (ج.م)
-          <input id="c-fee" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
-        </label>
-        <label>دورة الفوترة
-          <input id="c-cycle" type="text" maxlength="40" placeholder="مثال: غير منطبق">
-        </label>
-        <label>ملاحظات
-          <input id="c-notes" type="text" maxlength="300">
-        </label>
-        <button class="primary" type="submit">أضف العميل</button>
-        <p id="c-msg" class="muted" role="status"></p>
-      </form>
-    </div>
-
-    <div class="card">
-      <h2>المهام</h2>
-      <ul id="tasks" class="tasks"></ul>
-      <p id="tasks-empty" class="muted" hidden>مفيش مهام لسه.</p>
-      <p id="task-msg" class="muted" role="status"></p>
-    </div>
-
-    <div class="card">
-      <h2>الإشعارات</h2>
-      <p class="muted note">الإشعارات بتوصل وقت التطبيق مفتوح أو في الخلفية. لو قفلت التطبيق خالص مش هتوصل — ده حد المتصفح، مش التطبيق.</p>
-      <button id="btn-notify" class="primary" type="button">فعّل الإشعارات</button>
-      <p id="notify-msg" class="muted" role="status"></p>
+    <div id="view-clients" hidden>
+      <div id="clients-list-wrap" class="card">
+        <h2>العملاء</h2>
+        <div id="clients" class="row-cards"></div>
+        <p id="clients-empty" class="muted" hidden>مفيش عملاء مسجلين.</p>
+      </div>
+      <div id="client-detail" class="card" hidden></div>
     </div>
   </section>
 </main>
 
 <footer class="foot">
-  <span>v0.8.4 — نسخة أولى للاختبار</span>
+  <span>v0.9.1 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -195,7 +233,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=18', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=20', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>

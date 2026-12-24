@@ -29,6 +29,7 @@ var CONFIG = {
   TASKS_RANGE: 'A1:L300',
   DASH_RANGE: 'A1:C30',
   POLL_MS: 60000,
+  MAX_TASKS_SHOWN: 30,
   KEY_FILE_ID: 'agency.fileId',
   KEY_FILE_TITLE: 'agency.fileTitle',
   KEY_DEVICE: 'agency.device',
@@ -37,11 +38,16 @@ var CONFIG = {
 
 var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غير مكتملة', 'مشروعات مفتوحة'];
 
+/* تعريفات المؤشرات — منقولة بالحرف من معادلات تاب «لوحة-المؤشرات» في ملف الوكالة.
+   «مسودة» مستثناة من «مشروعات مفتوحة» زي المعادلة، وبنقرا خلية الشيت كمان ونقارن. */
+var OPEN_PROJECT_STATES = ['قيد التنفيذ', 'بانتظار موافقة'];
+var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار مراجعة'];
+
 /* المصدر الأساسي لقايمة النوع. لو تاب اقرأني فيه سطر «أنواع الموافقة» بيتقرا منه. */
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.8.4';
+var APP_V = '0.9.1';
 
 var state = {
   token: null,
@@ -64,6 +70,12 @@ var state = {
   writing: false,
   snapshot: null,
   selfMoved: {},
+  clients: [],
+  projects: [],
+  approvals: [],
+  tasksRows: [],
+  taskFilter: '',
+  view: 'board',
   tokenWaiters: [],
   timer: null,
   poll: null
@@ -437,34 +449,100 @@ function resolveTabs() {
   return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab, readme: state.readmeTab, clients: state.clientsTab, projects: state.projectsTab };
 }
 
+/* المؤشرات بتتحسب من الصفوف نفسها (مش من خلية الشيت)، وبنقارنها بخلايا اللوحة.
+   أي فرق بيظهر في تنبيه بالأرقام والمصدر — مابنخفيهوش. */
+function computeMetrics() {
+  var clients = bodyRows(state.clients).length;
+  var projects = bodyRows(state.projects).filter(function (p) {
+    return OPEN_PROJECT_STATES.indexOf(String(p.row[7] || '').trim()) !== -1;
+  }).length;
+  var tasks = bodyRows(state.tasksRows).filter(function (t) {
+    return OPEN_TASK_STATES.indexOf(String(t.row[7] || '').trim()) !== -1;
+  }).length;
+  var apprs = bodyRows(state.approvals).filter(function (a) {
+    return String(a.row[8] || '').trim() === CONFIG.DECISION_PENDING;
+  }).length;
+  return {
+    'عدد العملاء المسجلين': clients,
+    'مشروعات مفتوحة': projects,
+    'مهام غير مكتملة': tasks,
+    'موافقات بانتظار قرارك': apprs
+  };
+}
+
+function normNum(v) {
+  var s = String(v === undefined || v === null ? '' : v).trim();
+  s = s.replace(/,/g, '').replace(/\s+/g, '');
+  return s;
+}
+
 function renderMetrics(rows) {
-  var map = {};
-  rows.forEach(function (r) { if (r && r[0]) { map[String(r[0]).trim()] = r[1]; } });
+  var sheet = {};
+  (rows || []).forEach(function (r) {
+    if (r && String(r[0] || '').trim()) { sheet[String(r[0]).trim()] = r[1]; }
+  });
+  var calc = computeMetrics();
   var box = $('metrics');
+  if (!box) { return; }
   box.textContent = '';
+  var diffs = [];
   METRIC_LABELS.forEach(function (label) {
+    var v = calc[label];
     var cell = document.createElement('div');
     cell.className = 'metric';
     var b = document.createElement('b');
-    b.textContent = (map[label] === undefined || map[label] === '') ? '—' : String(map[label]);
+    b.textContent = (v === undefined) ? '—' : String(v);
     var s = document.createElement('span');
     s.textContent = label;
-    cell.appendChild(b); cell.appendChild(s);
+    cell.appendChild(b);
+    cell.appendChild(s);
     box.appendChild(cell);
+    var sh = sheet[label];
+    if (sh !== undefined && normNum(sh) !== '' && normNum(sh) !== normNum(v)) {
+      diffs.push(label + ': التطبيق ' + v + ' · خلية الشيت ' + normNum(sh));
+    }
   });
   $('file-line').textContent = state.fileTitle ? ('الملف: ' + state.fileTitle) : '';
+  var w = $('metric-warn');
+  if (w) {
+    if (diffs.length) {
+      w.hidden = false;
+      w.textContent = 'تنبيه: الأرقام المعروضة محسوبة من الصفوف، وخلايا «لوحة-المؤشرات» فيها أرقام تانية — ' +
+        diffs.join(' · ') + '. الفرق مش مخفي؛ افتح الشيت وشوف أنهي واحد صح.';
+    } else {
+      w.hidden = true;
+      w.textContent = '';
+    }
+  }
 }
 
 function renderTasks(rows, links) {
+  state.tasksRows = rows || [];
+  if (links) { state.tasksLinks = links; } else { links = state.tasksLinks || {}; }
   var list = $('tasks');
+  if (!list) { return; }
   list.textContent = '';
-  var body = [];
-  rows.forEach(function (r, i) {
-    if (i === 0 || !r || !r[0]) { return; }
-    body.push({ row: r, index: i + 1 });
+  var body = bodyRows(rows);
+  var f = state.taskFilter || '';
+  var shown = body.filter(function (item) {
+    var pid = String(item.row[1] || '').trim();
+    if (!f) { return true; }
+    if (f === '__none__') { return !pid; }
+    return pid === f;
   });
-  $('tasks-empty').hidden = body.length > 0;
-  body.slice(-12).reverse().forEach(function (item) {
+  var empty = $('tasks-empty');
+  if (empty) {
+    empty.hidden = shown.length > 0;
+    empty.textContent = body.length ? 'مفيش مهام مطابقة للتصفية.' : 'مفيش مهام لسه.';
+  }
+  var cap = CONFIG.MAX_TASKS_SHOWN || 30;
+  var more = shown.length > cap;
+  var note = $('tasks-more');
+  if (note) {
+    note.hidden = !more;
+    note.textContent = more ? ('بيظهر آخر ' + cap + ' مهمة من ' + shown.length + ' مطابقة للتصفية.') : '';
+  }
+  shown.slice(-cap).reverse().forEach(function (item) {
     var r = item.row;
     var li = document.createElement('li');
     var t = document.createElement('span');
@@ -480,6 +558,8 @@ function renderTasks(rows, links) {
     m.className = 'm';
     m.textContent = [r[0], r[2]].filter(Boolean).join(' · ');
     li.appendChild(m);
+    var pl = projectLabel(r[1]);
+    li.appendChild(newNode('span', 'm proj' + (pl.kind === 'ok' ? '' : ' muted'), 'المشروع: ' + pl.text));
     var rawLink = String(r[9] || '').trim();
     var url = (links && links[item.index]) ? links[item.index] : '';
     if (url) {
@@ -502,6 +582,12 @@ function renderTasks(rows, links) {
       b.addEventListener('click', function () { moveTask(item.index, status, next.to, b); });
       li.appendChild(b);
     }
+    var edit = document.createElement('button');
+    edit.className = 'mini ghost';
+    edit.type = 'button';
+    edit.textContent = 'غيّر المشروع';
+    edit.addEventListener('click', function () { openProjectEditor(li, item, edit); });
+    li.appendChild(edit);
     list.appendChild(li);
   });
 }
@@ -513,9 +599,19 @@ function loadData() {
     getValues(state.dashTab || CONFIG.DASH_TAB, CONFIG.DASH_RANGE),
     getValues(tasksTab, CONFIG.TASKS_RANGE),
     state.apprTab ? getValues(state.apprTab, CONFIG.APPROVALS_RANGE).catch(function () { return null; }) : Promise.resolve(null),
-    getValues(tasksTab, 'J2:J300', 'FORMULA').catch(function () { return null; })
+    getValues(tasksTab, 'J2:J300', 'FORMULA').catch(function () { return null; }),
+    getValues(state.clientsTab || CONFIG.CLIENTS_TAB, CONFIG.CLIENTS_RANGE).catch(function () { return null; }),
+    getValues(state.projectsTab || CONFIG.PROJECTS_TAB, CONFIG.PROJECTS_RANGE).catch(function () { return null; })
   ]).then(function (out) {
+    state.clients = out[4] || [];
+    state.projects = out[5] || [];
+    state.approvals = out[2] || [];
+    state.tasksRows = out[1] || [];
+    /* المؤشرات بعد ما كل الصفوف تتحمّل: بتتحسب من نفس الصفوف اللي بتعرضها الشاشات. */
     renderMetrics(out[0]);
+    renderProjects();
+    renderTaskFilter();
+    fillProjectSelects();
     var links = {};
     if (out[3]) {
       out[3].forEach(function (row, i) {
@@ -524,6 +620,8 @@ function loadData() {
       });
     }
     renderTasks(out[1], links);
+    /* العملاء بعد المهام: كروت العملاء بتعدّ مهام مشروعاتها، فمحتاجة صفوف المهام محمّلة الأول. */
+    renderClients();
     if (out[2]) { renderApprovalsSafe(out[2]); }
     else if (state.apprTab) { setApprMsg('مش قادر أقرا تاب الموافقات دلوقتي.', true); }
     else { setApprMsg('تاب «الموافقات» مش موجود في الملف، فمفيش قرارات من هنا.', true); }
@@ -578,7 +676,7 @@ function ensureUniqueId(tab, range, id, rowIndex, prefix, what) {
   });
 }
 
-function createTask(title, role, output, stamp) {
+function createTask(title, role, output, stamp, project) {
   var mark = stamp || nowStamp();
   var tasksTab = state.tasksTab || CONFIG.TASKS_TAB;
   return getValues(tasksTab, CONFIG.TASKS_RANGE).then(function (rows) {
@@ -589,7 +687,7 @@ function createTask(title, role, output, stamp) {
       return { id: String(last[0]), dup: true };
     }
     var id = nextTaskId(rows);
-    var row = [id, '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
+    var row = [id, project || '', role, title, '', output, '', CONFIG.STATUS_NEW, 'عالية', '', 'أضيفت من التطبيق · ' + mark];
     /* اسم التاب لوحده في المسار، من غير !A:K: النقطتين اللي جوه النطاق بتتلخبط مع
        الـ:append اللي في آخر المسار. والتاب لوحده نطاق صالح وبيلاقي الجدول من أوله. */
     return appendRowLocated(tasksTab, row).then(function (loc) {
@@ -832,6 +930,8 @@ function renderApprovals(rows) {
     if (r[2]) { top.appendChild(newNode('span', 'type', String(r[2]))); }
     card.appendChild(top);
     card.appendChild(newNode('p', 'desc', String(r[3] || '')));
+    var apl = projectLabel(r[1]);
+    card.appendChild(newNode('p', 'risk', 'المشروع: ' + apl.text));
     if (r[4]) { card.appendChild(newNode('p', 'risk', 'المخاطر: ' + String(r[4]))); }
     var cost = (r[5] === '' || r[5] === undefined || r[5] === null) ? '0' : String(r[5]);
     card.appendChild(newNode('p', 'cost', 'التكلفة التقديرية: ' + cost + ' ج.م'));
@@ -1526,6 +1626,7 @@ function startSession() {
         return;
       }
       show('board', true);
+      showView('board');
       ensureTypes();
       return loadData().catch(fail);
     });
@@ -1576,6 +1677,19 @@ document.addEventListener('DOMContentLoaded', function () {
   fillStates();
   var ps = $('p-start');
   if (ps && !ps.value) { ps.value = todayISO(); }
+  var nav = $('tabs');
+  if (nav) {
+    Array.prototype.forEach.call(nav.querySelectorAll('button'), function (b) {
+      b.addEventListener('click', function () { showView(b.getAttribute('data-view')); });
+    });
+  }
+  var tf = $('task-filter');
+  if (tf) {
+    tf.addEventListener('change', function () {
+      state.taskFilter = tf.value;
+      renderTasks(state.tasksRows);
+    });
+  }
   var cf = $('cli-form');
   if (cf) { cf.addEventListener('submit', submitClient); }
   var pf = $('proj-form');
@@ -1594,13 +1708,14 @@ document.addEventListener('DOMContentLoaded', function () {
       title: title,
       role: $('f-role').value,
       out: $('f-out').value.trim(),
-      stamp: nowStamp()
+      stamp: nowStamp(),
+      project: $('f-project') ? String($('f-project').value || '').trim() : ''
     };
     /* ensureToken لازم يتنادى هنا، جوّه لمسة المستخدم، قبل أي انتظار. */
     ensureToken()
       .then(function () {
         return withAuth(function () {
-          return createTask(job.title, job.role, job.out, job.stamp).then(function (res) {
+          return createTask(job.title, job.role, job.out, job.stamp, job.project).then(function (res) {
             if (res.dup) { return res; }
             return verifyFields(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE, res.id, res.row, TASK_FIELDS, 'المهام')
               .then(function () { return res; });
@@ -1610,6 +1725,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .then(function (res) {
         $('form').reset();
         setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة.' + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
+        if ($('f-project')) { $('f-project').value = ''; }
         return loadData().catch(function () {});
       })
       .catch(function (err) {
@@ -1634,3 +1750,415 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   });
 });
+
+
+/* ---------- v0.9: الشاشات والربط بين العميل والمشروع والمهمة ---------- */
+
+var VIEWS = ['board', 'tasks', 'projects', 'clients'];
+
+function showView(name) {
+  if (VIEWS.indexOf(name) === -1) { name = 'board'; }
+  state.view = name;
+  VIEWS.forEach(function (v) {
+    var el = $('view-' + v);
+    if (el) { el.hidden = (v !== name); }
+  });
+  var nav = $('tabs');
+  if (nav) {
+    Array.prototype.forEach.call(nav.querySelectorAll('button'), function (b) {
+      b.className = (b.getAttribute('data-view') === name) ? 'tab on' : 'tab';
+    });
+  }
+  if (name !== 'projects') { closeProjectDetail(); }
+  if (name !== 'clients') { closeClientDetail(); }
+}
+
+/* صفوف التاب من غير صف العناوين ومن غير الصفوف الفاضية. index = رقم الصف الحقيقي في الشيت. */
+function bodyRows(rows) {
+  var out = [];
+  (rows || []).forEach(function (r, i) {
+    if (i === 0 || !r || !String(r[0] || '').trim()) { return; }
+    out.push({ row: r, index: i + 1 });
+  });
+  return out;
+}
+
+function idMap(rows) {
+  var m = {};
+  (rows || []).forEach(function (r, i) {
+    if (i === 0 || !r || !String(r[0] || '').trim()) { return; }
+    m[String(r[0]).trim()] = r;
+  });
+  return m;
+}
+
+function projectName(id) {
+  var raw = String(id || '').trim();
+  if (!raw) { return ''; }
+  var p = idMap(state.projects)[raw];
+  return p ? String(p[1] || '') : '';
+}
+
+function projectLabel(id) {
+  var raw = String(id || '').trim();
+  if (!raw) { return { text: 'بدون مشروع', kind: 'none' }; }
+  var name = projectName(raw);
+  if (!name) { return { text: 'مشروع غير معروف (' + raw + ')', kind: 'unknown' }; }
+  return { text: name + ' — ' + raw, kind: 'ok', id: raw };
+}
+
+function clientLabel(id) {
+  var raw = String(id || '').trim();
+  if (!raw) { return { text: 'بدون عميل', kind: 'none' }; }
+  var c = idMap(state.clients)[raw];
+  if (!c) { return { text: 'عميل غير معروف (' + raw + ')', kind: 'unknown' }; }
+  return { text: String(c[1] || '') + ' — ' + raw, kind: 'ok', id: raw };
+}
+
+function tasksOfProject(pid) {
+  return bodyRows(state.tasksRows).filter(function (t) {
+    return String(t.row[1] || '').trim() === pid;
+  });
+}
+
+function projectsOfClient(cid) {
+  return bodyRows(state.projects).filter(function (p) {
+    return String(p.row[2] || '').trim() === cid;
+  });
+}
+
+function renderTaskFilter() {
+  var sel = $('task-filter');
+  if (!sel) { return; }
+  var cur = state.taskFilter || '';
+  sel.textContent = '';
+  function mk(val, label) {
+    var o = document.createElement('option');
+    o.value = val;
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  mk('', 'كل المشاريع');
+  bodyRows(state.projects).forEach(function (p) {
+    var id = String(p.row[0]).trim();
+    mk(id, String(p.row[1] || id) + ' — ' + id);
+  });
+  mk('__none__', 'بدون مشروع');
+  sel.value = cur;
+  if (sel.value !== cur) { sel.value = ''; state.taskFilter = ''; }
+}
+
+function fillProjectSelects() {
+  ['f-project', 'a-project'].forEach(function (id) {
+    var sel = $(id);
+    if (!sel) { return; }
+    var cur = sel.value;
+    sel.textContent = '';
+    var o0 = document.createElement('option');
+    o0.value = '';
+    o0.textContent = 'بدون مشروع';
+    sel.appendChild(o0);
+    bodyRows(state.projects).forEach(function (p) {
+      var pid = String(p.row[0]).trim();
+      var o = document.createElement('option');
+      o.value = pid;
+      o.textContent = String(p.row[1] || pid) + ' — ' + pid;
+      sel.appendChild(o);
+    });
+    if (cur) { sel.value = cur; }
+    if (!sel.value) { sel.value = ''; }
+  });
+}
+
+/* ---------- شاشة المشروعات ---------- */
+
+function renderProjects() {
+  var box = $('projects');
+  if (!box) { return; }
+  box.textContent = '';
+  var body = bodyRows(state.projects);
+  var empty = $('projects-empty');
+  if (empty) { empty.hidden = body.length > 0; }
+  body.slice().reverse().forEach(function (item) {
+    var r = item.row;
+    var cl = clientLabel(r[2]);
+    var card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'row-card';
+    card.appendChild(newNode('span', 'rc-t', String(r[1] || '(بدون اسم)')));
+    card.appendChild(newNode('span', 'rc-s', 'الحالة: ' + (String(r[7] || '') || '—')));
+    card.appendChild(newNode('span', 'rc-m', String(r[0]) + ' · العميل: ' + cl.text));
+    var done = (r[8] === undefined || r[8] === null || r[8] === '') ? '—' : (String(r[8]) + '%');
+    card.appendChild(newNode('span', 'rc-m', 'التسليم: ' + (String(r[6] || '') || '—') + ' · الإنجاز: ' + done));
+    card.addEventListener('click', function () { openProjectDetail(String(r[0]).trim()); });
+    box.appendChild(card);
+  });
+}
+
+function openProjectDetail(pid) {
+  var p = idMap(state.projects)[pid];
+  var d = $('project-detail');
+  if (!p || !d) { return; }
+  d.textContent = '';
+  d.hidden = false;
+  var wrap = $('projects-list-wrap');
+  if (wrap) { wrap.hidden = true; }
+  d.appendChild(newNode('h2', 'sub', String(p[1] || pid)));
+  var fields = [
+    ['المعرّف', p[0]],
+    ['العميل', clientLabel(p[2]).text],
+    ['النوع', p[3]],
+    ['المسؤول', p[4]],
+    ['تاريخ البداية', p[5]],
+    ['تاريخ التسليم', p[6]],
+    ['الحالة', p[7]],
+    ['نسبة الإنجاز', (p[8] === undefined || p[8] === null || p[8] === '') ? '' : (String(p[8]) + '%')],
+    ['ميزانية مخططة', (p[9] === undefined || p[9] === null || p[9] === '') ? '' : (String(p[9]) + ' ج.م')],
+    ['ميزانية منفقة', (p[10] === undefined || p[10] === null || p[10] === '') ? '' : (String(p[10]) + ' ج.م')],
+    ['رابط المجلد', p[11]]
+  ];
+  var dl = document.createElement('dl');
+  dl.className = 'dl';
+  fields.forEach(function (f) {
+    dl.appendChild(newNode('dt', '', f[0]));
+    var v = (f[1] === undefined || f[1] === null || f[1] === '') ? '—' : String(f[1]);
+    dl.appendChild(newNode('dd', '', v));
+  });
+  d.appendChild(dl);
+  var ts = tasksOfProject(pid);
+  d.appendChild(newNode('h2', 'sub', 'مهام المشروع (' + ts.length + ')'));
+  if (!ts.length) {
+    d.appendChild(newNode('p', 'muted', 'مفيش مهام مربوطة بالمشروع ده.'));
+  } else {
+    var ul = document.createElement('ul');
+    ul.className = 'tasks';
+    ts.slice().reverse().forEach(function (t) {
+      var li = document.createElement('li');
+      var sp = document.createElement('span');
+      sp.className = 't';
+      sp.textContent = String(t.row[3] || '(بدون عنوان)');
+      var st = String(t.row[7] || '');
+      var pill = document.createElement('span');
+      pill.className = 'pill' + (st === 'مكتملة' ? ' done' : '');
+      pill.textContent = st || '—';
+      sp.appendChild(pill);
+      li.appendChild(sp);
+      li.appendChild(newNode('span', 'm', String(t.row[0]) + ' · ' + String(t.row[2] || '')));
+      ul.appendChild(li);
+    });
+    d.appendChild(ul);
+  }
+  var back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'mini ghost';
+  back.textContent = 'رجوع للمشروعات';
+  back.addEventListener('click', closeProjectDetail);
+  d.appendChild(back);
+}
+
+function closeProjectDetail() {
+  var d = $('project-detail');
+  if (d) { d.hidden = true; }
+  var w = $('projects-list-wrap');
+  if (w) { w.hidden = false; }
+}
+
+/* ---------- شاشة العملاء ---------- */
+
+function clientStats(cid) {
+  var prjs = projectsOfClient(cid);
+  var open = 0;
+  var total = 0;
+  prjs.forEach(function (p) {
+    var ts = tasksOfProject(String(p.row[0]).trim());
+    total += ts.length;
+    ts.forEach(function (t) { if (String(t.row[7] || '') !== 'مكتملة') { open++; } });
+  });
+  return { projects: prjs.length, tasks: total, open: open };
+}
+
+function renderClients() {
+  var box = $('clients');
+  if (!box) { return; }
+  box.textContent = '';
+  var body = bodyRows(state.clients);
+  var empty = $('clients-empty');
+  if (empty) { empty.hidden = body.length > 0; }
+  body.slice().reverse().forEach(function (item) {
+    var r = item.row;
+    var cid = String(r[0]).trim();
+    var st = clientStats(cid);
+    var card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'row-card';
+    card.appendChild(newNode('span', 'rc-t', String(r[1] || '(بدون اسم)')));
+    card.appendChild(newNode('span', 'rc-s', 'الحالة: ' + (String(r[6] || '') || '—')));
+    card.appendChild(newNode('span', 'rc-m', cid + (r[3] ? ' · ' + String(r[3]) : '')));
+    card.appendChild(newNode('span', 'rc-m', 'مشروعات: ' + st.projects + ' · مهام غير مكتملة: ' + st.open));
+    card.addEventListener('click', function () { openClientDetail(cid); });
+    box.appendChild(card);
+  });
+}
+
+function openClientDetail(cid) {
+  var c = idMap(state.clients)[cid];
+  var d = $('client-detail');
+  if (!c || !d) { return; }
+  d.textContent = '';
+  d.hidden = false;
+  var wrap = $('clients-list-wrap');
+  if (wrap) { wrap.hidden = true; }
+  d.appendChild(newNode('h2', 'sub', String(c[1] || cid)));
+  var fields = [
+    ['المعرّف', c[0]],
+    ['النشاط', c[2]],
+    ['المدينة', c[3]],
+    ['مصدر العميل', c[4]],
+    ['المسؤول', c[5]],
+    ['حالة العميل', c[6]],
+    ['نوع التعاقد', c[7]],
+    ['قيمة الاشتراك الشهري', (c[8] === undefined || c[8] === null || c[8] === '') ? '' : (String(c[8]) + ' ج.م')],
+    ['دورة الفوترة', c[9]],
+    ['تاريخ الإضافة', c[10]],
+    ['ملاحظات', c[11]]
+  ];
+  var dl = document.createElement('dl');
+  dl.className = 'dl';
+  fields.forEach(function (f) {
+    dl.appendChild(newNode('dt', '', f[0]));
+    var v = (f[1] === undefined || f[1] === null || f[1] === '') ? '—' : String(f[1]);
+    dl.appendChild(newNode('dd', '', v));
+  });
+  d.appendChild(dl);
+  var prjs = projectsOfClient(cid);
+  d.appendChild(newNode('h2', 'sub', 'مشروعات العميل (' + prjs.length + ')'));
+  if (!prjs.length) {
+    d.appendChild(newNode('p', 'muted', 'مفيش مشروعات مسجلة للعميل ده.'));
+  } else {
+    prjs.forEach(function (p) {
+      var pid = String(p.row[0]).trim();
+      var ts = tasksOfProject(pid);
+      var box = document.createElement('div');
+      box.className = 'appr';
+      box.appendChild(newNode('p', 'id', String(p.row[1] || pid) + ' — ' + pid));
+      box.appendChild(newNode('p', 'risk', 'الحالة: ' + (String(p.row[7] || '') || '—') + ' · التسليم: ' + (String(p.row[6] || '') || '—')));
+      box.appendChild(newNode('p', 'risk', 'مهام: ' + ts.length + ' · غير مكتملة: ' + ts.filter(function (t) { return String(t.row[7] || '') !== 'مكتملة'; }).length));
+      d.appendChild(box);
+    });
+  }
+  var back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'mini ghost';
+  back.textContent = 'رجوع للعملاء';
+  back.addEventListener('click', closeClientDetail);
+  d.appendChild(back);
+}
+
+function closeClientDetail() {
+  var d = $('client-detail');
+  if (d) { d.hidden = true; }
+  var w = $('clients-list-wrap');
+  if (w) { w.hidden = false; }
+}
+
+/* ---------- تغيير مشروع مهمة موجودة: العمود B بس ---------- */
+
+function openProjectEditor(li, item, btn) {
+  if (li.querySelector('.proj-edit')) { return; }
+  btn.hidden = true;
+  var wrap = document.createElement('div');
+  wrap.className = 'proj-edit';
+  var sel = document.createElement('select');
+  var o0 = document.createElement('option');
+  o0.value = '';
+  o0.textContent = 'بدون مشروع';
+  sel.appendChild(o0);
+  bodyRows(state.projects).forEach(function (p) {
+    var pid = String(p.row[0]).trim();
+    var o = document.createElement('option');
+    o.value = pid;
+    o.textContent = String(p.row[1] || pid) + ' — ' + pid;
+    sel.appendChild(o);
+  });
+  sel.value = String(item.row[1] || '').trim();
+  var save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'mini';
+  save.textContent = 'حفظ';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini ghost';
+  cancel.textContent = 'إلغاء';
+  var msg = newNode('p', 'muted', '');
+  wrap.appendChild(sel);
+  wrap.appendChild(save);
+  wrap.appendChild(cancel);
+  wrap.appendChild(msg);
+  li.appendChild(wrap);
+  cancel.addEventListener('click', function () {
+    if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+    btn.hidden = false;
+  });
+  save.addEventListener('click', function () {
+    var next = String(sel.value || '').trim();
+    var cur = String(item.row[1] || '').trim();
+    if (next === cur) { msg.textContent = 'المشروع زي ما هو — مفيش حاجة اتكتبت.'; return; }
+    save.disabled = true;
+    cancel.disabled = true;
+    msg.textContent = 'بيتكتب…';
+    changeTaskProject(item.index, String(item.row[0]), cur, next).then(function (res) {
+      setTaskMsg(res.text, false);
+      return loadData().catch(function () {});
+    }).catch(function (err) {
+      save.disabled = false;
+      cancel.disabled = false;
+      var text = (err && err.soft) ? err.text : explainWrite(err).text;
+      msg.textContent = text;
+      setTaskMsg(text, true);
+    });
+  });
+}
+
+function changeTaskProject(rowIndex, taskId, expectedProject, nextProject) {
+  if (state.busy) { return Promise.reject(soft('فيه عملية شغالة دلوقتي — استنى ثانية وجرب.')); }
+  if (!state.logTab) { return Promise.reject(soft('تاب «سجل-النشاط» مش موجود، ومش بعدّل من غير ما أسجل. مفيش أي تغيير.')); }
+  var tab = state.tasksTab || CONFIG.TASKS_TAB;
+  var cell = 'B' + rowIndex;
+  var shown = String(expectedProject || '').trim();
+  var next = String(nextProject || '').trim();
+  state.busy = true;
+  state.writing = true;
+  return ensureToken().then(function () {
+    return withAuth(function () {
+      return getValues(tab, 'A' + rowIndex + ':L' + rowIndex).then(function (rows) {
+        var r = (rows && rows[0]) ? rows[0] : [];
+        if (String(r[0] || '').trim() !== taskId) {
+          throw soft('الصف اتغير — مش لاقي ' + taskId + ' في مكانه. حدّث الصفحة وشوف الشيت.');
+        }
+        if (String(r[1] || '').trim() !== shown) {
+          throw soft('مشروع ' + taskId + ' اتغير من مكان تاني (بقى «' +
+            (String(r[1] || '').trim() || 'بدون مشروع') + '»). حدّث الصفحة وشوف قبل ما تعدّل. مفيش حاجة اتكتبت.');
+        }
+        return putCell(tab, cell, next);
+      }).then(function () {
+        return readCell(tab, cell);
+      }).then(function (got) {
+        if (String(got || '').trim() !== next) {
+          throw soft('كتبت المشروع في ' + taskId + ' بس اللي رجع من الشيت «' + (got || 'فاضي') + '». مش هقول إنه نجح.');
+        }
+        return logRow('مهمة', taskId, 'تغيير المشروع',
+          'من «' + (shown || 'بدون مشروع') + '» إلى «' + (next || 'بدون مشروع') + '»');
+      }).then(function () {
+        return { text: 'اتغير مشروع ' + taskId + ' لـ«' + (next ? (projectName(next) || next) : 'بدون مشروع') + '».' };
+      });
+    });
+  }).then(function (res) {
+    state.busy = false;
+    state.writing = false;
+    return res;
+  }, function (err) {
+    state.busy = false;
+    state.writing = false;
+    throw err;
+  });
+}
