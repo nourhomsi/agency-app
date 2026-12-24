@@ -36,7 +36,7 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 /* المصدر الأساسي لقايمة النوع. لو تاب اقرأني فيه سطر «أنواع الموافقة» بيتقرا منه. */
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
-var APP_V = '0.6.0';
+var APP_V = '0.7.0';
 
 var state = {
   token: null,
@@ -370,9 +370,10 @@ function openPicker() {
 
 /* ---------- البيانات ---------- */
 
-function getValues(tab, range) {
+function getValues(tab, range, render) {
+  var q = '?majorDimension=ROWS' + (render ? ('&valueRenderOption=' + render) : '');
   var one = function (rng) {
-    return api('/' + state.fileId + '/values/' + encodeURIComponent(rng) + '?majorDimension=ROWS')
+    return api('/' + state.fileId + '/values/' + encodeURIComponent(rng) + q)
       .then(function (body) { return body.values || []; });
   };
   return one(tab + '!' + range).catch(function (err) {
@@ -380,6 +381,14 @@ function getValues(tab, range) {
     if (err && /parse range/i.test(err.detail || '')) { return one("'" + tab + "'!" + range); }
     throw err;
   });
+}
+
+/* رابط حقيقي بس: http أو https، من نص الخلية أو من =HYPERLINK("…"). */
+function extractUrl(raw) {
+  var s = String(raw || '').trim();
+  var m = s.match(/HYPERLINK\(\s*"([^"]+)"/i);
+  if (m) { s = String(m[1]).trim(); }
+  return /^https?:\/\/[^\s]+$/i.test(s) ? s : '';
 }
 
 /* أسماء التابات الحقيقية في الملف اللي اتختر، مش اللي مكتوبة في الكود. */
@@ -437,7 +446,7 @@ function renderMetrics(rows) {
   $('file-line').textContent = state.fileTitle ? ('الملف: ' + state.fileTitle) : '';
 }
 
-function renderTasks(rows) {
+function renderTasks(rows, links) {
   var list = $('tasks');
   list.textContent = '';
   var body = [];
@@ -460,8 +469,21 @@ function renderTasks(rows) {
     li.appendChild(t);
     var m = document.createElement('span');
     m.className = 'm';
-    m.textContent = [r[0], r[2], r[9] ? 'المخرج جاهز' : ''].filter(Boolean).join(' · ');
+    m.textContent = [r[0], r[2]].filter(Boolean).join(' · ');
     li.appendChild(m);
+    var rawLink = String(r[9] || '').trim();
+    var url = (links && links[item.index]) ? links[item.index] : '';
+    if (url) {
+      var a = document.createElement('a');
+      a.className = 'out-link';
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'فتح المخرج ↗';
+      li.appendChild(a);
+    } else if (rawLink) {
+      li.appendChild(newNode('span', 'm out-plain', rawLink));
+    }
     var next = NEXT_STATUS[status];
     if (next) {
       var b = document.createElement('button');
@@ -477,13 +499,22 @@ function renderTasks(rows) {
 
 function loadData() {
   if (!state.fileId || !state.token) { return Promise.resolve(); }
+  var tasksTab = state.tasksTab || CONFIG.TASKS_TAB;
   return Promise.all([
     getValues(state.dashTab || CONFIG.DASH_TAB, CONFIG.DASH_RANGE),
-    getValues(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE),
-    state.apprTab ? getValues(state.apprTab, CONFIG.APPROVALS_RANGE).catch(function () { return null; }) : Promise.resolve(null)
+    getValues(tasksTab, CONFIG.TASKS_RANGE),
+    state.apprTab ? getValues(state.apprTab, CONFIG.APPROVALS_RANGE).catch(function () { return null; }) : Promise.resolve(null),
+    getValues(tasksTab, 'J2:J300', 'FORMULA').catch(function () { return null; })
   ]).then(function (out) {
     renderMetrics(out[0]);
-    renderTasks(out[1]);
+    var links = {};
+    if (out[3]) {
+      out[3].forEach(function (row, i) {
+        var u = extractUrl(row && row[0]);
+        if (u) { links[i + 2] = u; }
+      });
+    }
+    renderTasks(out[1], links);
     if (out[2]) { renderApprovalsSafe(out[2]); }
     else if (state.apprTab) { setApprMsg('مش قادر أقرا تاب الموافقات دلوقتي.', true); }
     else { setApprMsg('تاب «الموافقات» مش موجود في الملف، فمفيش قرارات من هنا.', true); }
