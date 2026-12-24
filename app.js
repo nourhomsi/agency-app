@@ -15,6 +15,11 @@ var CONFIG = {
   CLAIM_COL: 'L',
   CLAIM_PREFIX: 'حجز التطبيق · ',
   LOG_TAB: 'سجل-النشاط',
+  APPROVALS_TAB: 'الموافقات',
+  APPROVALS_RANGE: 'A1:J50',
+  APPROVAL_STATUS_COL: 'I',
+  APPROVAL_DECISION_COL: 'J',
+  DECISION_PENDING: 'بانتظار القرار',
   TASKS_RANGE: 'A1:L300',
   DASH_RANGE: 'A1:C30',
   POLL_MS: 60000,
@@ -35,6 +40,7 @@ var state = {
   dashTab: null,
   tasksTab: null,
   logTab: null,
+  apprTab: null,
   tabTitles: [],
   busy: false,
   writing: false,
@@ -395,7 +401,8 @@ function resolveTabs() {
   state.dashTab = pickTab(CONFIG.DASH_TAB, state.tabTitles);
   state.tasksTab = pickTab(CONFIG.TASKS_TAB, state.tabTitles);
   state.logTab = pickTab(CONFIG.LOG_TAB, state.tabTitles);
-  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab };
+  state.apprTab = pickTab(CONFIG.APPROVALS_TAB, state.tabTitles);
+  return { dash: state.dashTab, tasks: state.tasksTab, log: state.logTab, appr: state.apprTab };
 }
 
 function renderMetrics(rows) {
@@ -458,10 +465,14 @@ function loadData() {
   if (!state.fileId || !state.token) { return Promise.resolve(); }
   return Promise.all([
     getValues(state.dashTab || CONFIG.DASH_TAB, CONFIG.DASH_RANGE),
-    getValues(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE)
+    getValues(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE),
+    state.apprTab ? getValues(state.apprTab, CONFIG.APPROVALS_RANGE).catch(function () { return null; }) : Promise.resolve(null)
   ]).then(function (out) {
     renderMetrics(out[0]);
     renderTasks(out[1]);
+    if (out[2]) { renderApprovalsSafe(out[2]); }
+    else if (state.apprTab) { setApprMsg('مش قادر أقرا تاب الموافقات دلوقتي.', true); }
+    else { setApprMsg('تاب «الموافقات» مش موجود في الملف، فمفيش قرارات من هنا.', true); }
     setState('متصل');
   });
 }
@@ -573,14 +584,17 @@ function readCell(tab, cell) {
   });
 }
 
-function logMove(taskId, from, to) {
-  var row = [nowStamp(), 'مهمة', taskId, 'تغيير حالة', 'أحمد (تطبيق الموبايل)',
-    'من «' + from + '» إلى «' + to + '»', ''];
+function logRow(entityType, entityId, action, detail) {
+  var row = [nowStamp(), entityType, entityId, action, 'أحمد (تطبيق الموبايل)', detail, ''];
   return api('/' + state.fileId + '/values/' + encodeURIComponent(state.logTab) + ':append?valueInputOption=RAW', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ values: [row] })
   });
+}
+
+function logMove(taskId, from, to) {
+  return logRow('مهمة', taskId, 'تغيير حالة', 'من «' + from + '» إلى «' + to + '»');
 }
 
 /* تحريك مهمة خطوة واحدة: قراءة حديثة ← حجز ← تأكيد الحجز ← كتابة الحالة ← تأكيدها ← سطر في السجل. */
@@ -646,6 +660,193 @@ function moveTask(rowIndex, expected, to, btn) {
       setTaskMsg(info.text, true);
       if (info.needAuth) { showRenew(true); }
       if (info.fileGone) { onFileLost(info.text); }
+    })
+    .then(function () {
+      state.busy = false;
+      state.writing = false;
+      if (btn) { btn.disabled = false; }
+      return loadData().catch(function () {});
+    });
+}
+
+function setApprMsg(text, isError) {
+  var el2 = $('appr-msg');
+  if (!el2) { return; }
+  el2.textContent = text;
+  el2.className = isError ? 'muted err' : 'muted';
+}
+
+function newNode(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) { e.className = cls; }
+  if (text !== undefined && text !== null) { e.textContent = text; }
+  return e;
+}
+
+/* الموافقات: القرار هنا سجل لقراره، مش تنفيذ. */
+function renderApprovals(rows) {
+  var box = $('approvals');
+  if (!box) { return; }
+  box.textContent = '';
+  var body = [];
+  rows.forEach(function (r, i) {
+    if (i === 0 || !r || !r[0]) { return; }
+    body.push({ row: r, index: i + 1 });
+  });
+  var pending = body.filter(function (x) { return String(x.row[8] || '') === CONFIG.DECISION_PENDING; });
+  var decided = body.filter(function (x) { return String(x.row[8] || '') !== CONFIG.DECISION_PENDING; });
+  var countEl = $('appr-count');
+  if (countEl) {
+    countEl.textContent = pending.length ? (pending.length + ' بانتظار قرارك') : 'مفيش موافقات بانتظار قرارك';
+  }
+
+  pending.forEach(function (item) {
+    var r = item.row;
+    var card = newNode('div', 'appr');
+    var top = newNode('div', 'top');
+    top.appendChild(newNode('span', 'id', String(r[0] || '')));
+    if (r[2]) { top.appendChild(newNode('span', 'type', String(r[2]))); }
+    card.appendChild(top);
+    card.appendChild(newNode('p', 'desc', String(r[3] || '')));
+    if (r[4]) { card.appendChild(newNode('p', 'risk', 'المخاطر: ' + String(r[4]))); }
+    var cost = (r[5] === '' || r[5] === undefined || r[5] === null) ? '0' : String(r[5]);
+    card.appendChild(newNode('p', 'cost', 'التكلفة التقديرية: ' + cost + ' ج.م'));
+
+    var condWrap = newNode('label', 'cond-wrap', 'الشرط (لو «معتمدة بشروط»)');
+    var cond = document.createElement('input');
+    cond.type = 'text';
+    cond.className = 'cond-input';
+    cond.maxLength = 200;
+    cond.placeholder = 'مثال: بعد موافقة العميل كتابةً';
+    condWrap.appendChild(cond);
+    card.appendChild(condWrap);
+
+    var acts = newNode('div', 'acts');
+    [['معتمدة', 'ok'], ['معتمدة بشروط', 'cond'], ['مرفوضة', 'no']].forEach(function (pair) {
+      var b = newNode('button', pair[1], pair[0]);
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        decideApproval(item.index, CONFIG.DECISION_PENDING, pair[0], cond.value.trim(), b);
+      });
+      acts.appendChild(b);
+    });
+    card.appendChild(acts);
+    box.appendChild(card);
+  });
+
+  decided.slice(-5).reverse().forEach(function (item) {
+    var r = item.row;
+    var card = newNode('div', 'appr decided');
+    var top = newNode('div', 'top');
+    top.appendChild(newNode('span', 'id', String(r[0] || '')));
+    top.appendChild(newNode('span', 'badge', String(r[8] || '')));
+    card.appendChild(top);
+    card.appendChild(newNode('p', 'desc', String(r[3] || '')));
+    if (r[9]) { card.appendChild(newNode('p', 'decision', 'قرار المدير العام: «' + String(r[9]) + '»')); }
+    box.appendChild(card);
+  });
+
+  if (!pending.length && !decided.length) {
+    box.appendChild(newNode('p', 'muted', 'مفيش موافقات في التاب.'));
+  }
+}
+
+/* لو المستخدم بيكتب الشرط، التحديث التلقائي مايمسحش اللي كتبه. */
+function renderApprovalsSafe(rows) {
+  var box = $('approvals');
+  if (box && box.contains(document.activeElement)) { return; }
+  renderApprovals(rows);
+}
+
+/* قرار على موافقة: قراءة حديثة ← حجز في خانة القرار ← تأكيد ← كتابة حالة القرار ← تأكيد ← نص القرار ← تأكيد ← سطر في السجل. */
+function decideApproval(rowIndex, expected, decision, condition, btn) {
+  if (state.busy) { return; }
+  var tab = state.apprTab;
+  if (!tab) { setApprMsg('تاب الموافقات مش موجود في الملف.', true); return; }
+  if (!state.logTab) { setApprMsg('تاب «سجل-النشاط» مش موجود، ومش باسجل قرار من غير ما يتكتب. مفيش أي تغيير.', true); return; }
+  if (decision === 'معتمدة بشروط' && !condition) {
+    setApprMsg('اكتب الشرط الأول في خانة الشرط، وبعدها اضغط «معتمدة بشروط».', true);
+    return;
+  }
+  var stamp = claimStamp();
+  var claim = CONFIG.CLAIM_PREFIX + stamp + ' · ' + deviceId();
+  var statusCell = CONFIG.APPROVAL_STATUS_COL + rowIndex;
+  var decisionCell = CONFIG.APPROVAL_DECISION_COL + rowIndex;
+  var finalText = decision + (condition ? ' — الشرط: ' + condition : '') + ' — أحمد من التطبيق، ' + stamp;
+  var apprId = '';
+  var previousDecision = '';
+  var claimed = false;
+  var statusWritten = false;
+  state.busy = true;
+  state.writing = true;
+  showRenew(false);
+  if (btn) { btn.disabled = true; }
+  setApprMsg('بيسجل القرار…', false);
+
+  function run() {
+    return getValues(tab, CONFIG.APPROVALS_RANGE).then(function (rows) {
+      var row = rows[rowIndex - 1] || [];
+      apprId = String(row[0] || '');
+      previousDecision = String(row[9] || '');
+      var now = String(row[8] || '');
+      if (now !== expected) {
+        throw soft('حالة الموافقة اتغيّرت قبل ما أكتب: بقت «' + (now || 'فاضية') + '» مش «' + expected + '». مفيش أي تغيير.');
+      }
+      var by = claimDevice(previousDecision);
+      var age = claimAge(previousDecision);
+      if (by && by !== deviceId() && age !== null && age >= 0 && age < 120000) {
+        throw soft('حد تاني بيعالج الموافقة دي دلوقتي (حجز من ' + by + '). مفيش أي تغيير.');
+      }
+      return putCell(tab, decisionCell, claim).then(function () { claimed = true; });
+    }).then(function () {
+      return readCell(tab, decisionCell).then(function (got) {
+        if (got !== claim) {
+          throw soft('الحجز ماتأكدش — حد تاني حجز نفس الخانة. مفيش أي قرار اتسجل.');
+        }
+        return putCell(tab, statusCell, decision).then(function () { statusWritten = true; });
+      });
+    }).then(function () {
+      return readCell(tab, statusCell).then(function (got) {
+        if (got !== decision) {
+          throw soft('كتبت «' + decision + '» بس الشيت رجّع «' + (got || 'فاضي') + '». مش متأكد إنها اتسجلت — افتح الشيت واتأكد.');
+        }
+        return putCell(tab, decisionCell, finalText);
+      });
+    }).then(function () {
+      return readCell(tab, decisionCell).then(function (got) {
+        if (got !== finalText) {
+          throw soft('حالة القرار اتسجلت «' + decision + '»، بس نص القرار ماتأكدش. افتح الشيت وبص على خانتي القرار.');
+        }
+        return logRow('موافقة', apprId, 'قرار',
+          'من «' + expected + '» إلى «' + decision + '»' + (condition ? ' — الشرط: ' + condition : '')).catch(function (e) {
+          if (e && e.soft) { throw e; }
+          throw soft('القرار «' + decision + '» اتسجل فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+            ((e && (e.detail || e.reason)) || 'خطأ غير معروف') + '.');
+        });
+      });
+    });
+  }
+
+  ensureToken()
+    .then(function () { return withAuth(run); })
+    .then(function () {
+      setApprMsg('اتسجل قرار ' + apprId + ': «' + decision + '». ده سجل قرار — مفيش أي تنفيذ.', false);
+    })
+    .catch(function (err) {
+      var chain = Promise.resolve();
+      if (claimed && !statusWritten) {
+        /* نرجّع خانة القرار للي كانت عليه، عشان الخانة ماتفضلش فيها آثار محاولة فاشلة. */
+        chain = putCell(tab, decisionCell, previousDecision).catch(function () {
+          setApprMsg('الخانة J ممكن يكون فيها أثر حجز — افتح الشيت وامسحه.', true);
+        });
+      }
+      return chain.then(function () {
+        if (err && err.soft) { setApprMsg(err.text, true); return; }
+        var info = explainWrite(err);
+        setApprMsg(info.text, true);
+        if (info.needAuth) { showRenew(true); }
+        if (info.fileGone) { onFileLost(info.text); }
+      });
     })
     .then(function () {
       state.busy = false;

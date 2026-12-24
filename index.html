@@ -46,6 +46,14 @@
     </div>
 
     <div class="card">
+      <h2>الموافقات</h2>
+      <p id="appr-count" class="muted"></p>
+      <p class="muted note">القرار هنا سجل لقرارك — مش تنفيذ. الموافقة مابتشغّلش ولا بتنشر ولا بتصرف أي حاجة.</p>
+      <div id="approvals" class="apprs"></div>
+      <p id="appr-msg" class="muted" role="status"></p>
+    </div>
+
+    <div class="card">
       <h2>مهمة جديدة</h2>
       <form id="form">
         <label>عنوان المهمة
@@ -79,7 +87,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.2.1 — نسخة أولى للاختبار</span>
+  <span>v0.3.0 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -89,7 +97,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js?v=8', { updateViaCache: 'none' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=9', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
