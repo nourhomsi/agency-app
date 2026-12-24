@@ -1,24 +1,48 @@
-/* قشرة التطبيق بس. مفيش أي بيانات جدول بتتخزن هنا. */
-var CACHE = 'agency-shell-v1';
+/* قشرة التطبيق بس. مفيش أي بيانات جدول بتتخزن هنا.
+   استراتيجية: الشبكة الأول دايمًا، والكاش بديل لما النت يقطع بس.
+   كده أي نشر جديد بيوصل لأي حد عنده النسخة القديمة، من غير ما يمسح بيانات الموقع. */
+var CACHE = 'agency-shell-v2';
 var SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(function (c) { return c.addAll(SHELL); })
+      .then(function () { return self.skipWaiting(); })
+      .catch(function () { return self.skipWaiting(); })
+  );
 });
 
 self.addEventListener('activate', function (e) {
-  e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
-  }).then(function () { return self.clients.claim(); }));
+  e.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    }).then(function () { return self.clients.claim(); })
+  );
 });
+
+function put(req, res) {
+  if (!res || res.status !== 200 || res.type === 'opaque') { return; }
+  var copy = res.clone();
+  caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () {});
+}
 
 self.addEventListener('fetch', function (e) {
   var url = new URL(e.request.url);
+  /* أي حاجة برّه موقعنا (جوجل، الـOAuth، الـAPI) مابتمسش الكاش خالص. */
   if (url.origin !== self.location.origin) { return; }
   if (e.request.method !== 'GET') { return; }
+
   e.respondWith(
-    caches.match(e.request).then(function (hit) {
-      return hit || fetch(e.request).catch(function () { return caches.match('./index.html'); });
+    fetch(e.request).then(function (res) {
+      put(e.request, res);
+      return res;
+    }).catch(function () {
+      return caches.match(e.request, { ignoreSearch: true }).then(function (hit) {
+        if (hit) { return hit; }
+        if (e.request.mode === 'navigate') { return caches.match('./index.html'); }
+        return new Response('', { status: 504, statusText: 'offline' });
+      });
     })
   );
 });

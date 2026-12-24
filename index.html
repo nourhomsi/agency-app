@@ -77,7 +77,7 @@
 </main>
 
 <footer class="foot">
-  <span>v0.1 — نسخة أولى للاختبار</span>
+  <span>v0.1.1 — نسخة أولى للاختبار</span>
   <button id="btn-out" class="link" type="button" hidden>خروج</button>
 </footer>
 
@@ -87,7 +87,7 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js').catch(function () {});
+      navigator.serviceWorker.register('./sw.js?v=2', { updateViaCache: 'none' }).catch(function () {});
     });
   }
 </script>
