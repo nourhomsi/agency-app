@@ -41,7 +41,7 @@ var METRIC_LABELS = ['موافقات بانتظار قرارك', 'مهام غي�
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.8.2';
+var APP_V = '0.8.3';
 
 var state = {
   token: null,
@@ -719,9 +719,16 @@ function moveTask(rowIndex, expected, to, btn) {
         return putCell(tab, statusCell, to);
       });
     }).then(function () {
-      return readCell(tab, statusCell).then(function (got) {
+      /* بنقرا الحالة والختم مع بعض: لو الختم اتغير، يبقى حد تاني اشتغل بعدنا. */
+      return getValues(tab, statusCell + ':' + claimCell).then(function (r) {
+        var line = (r && r[0]) || [];
+        var got = (line[0] === undefined || line[0] === null) ? '' : String(line[0]);
+        var heldNow = (line[4] === undefined || line[4] === null) ? '' : String(line[4]);
         if (got !== to) {
           throw soft('كتبت «' + to + '» بس الشيت رجّع «' + (got || 'فاضي') + '». مش متأكد إنها اتسجلت — افتح الشيت واتأكد.');
+        }
+        if (heldNow !== claim) {
+          throw soft('الحالة اتكتبت «' + to + '»، بس حد تاني حجز الصف بعدك — يعني ممكن يكون غيّرها. افتح الشيت وبص على الحالة الحالية.');
         }
         return logMove(taskId, expected, to).catch(function (e) {
           if (e && e.soft) { throw e; }
@@ -887,9 +894,15 @@ function decideApproval(rowIndex, expected, decision, condition, btn) {
         return putCell(tab, statusCell, decision).then(function () { statusWritten = true; });
       });
     }).then(function () {
-      return readCell(tab, statusCell).then(function (got) {
+      return getValues(tab, statusCell + ':' + decisionCell).then(function (r) {
+        var line = (r && r[0]) || [];
+        var got = (line[0] === undefined || line[0] === null) ? '' : String(line[0]);
+        var heldNow = (line[1] === undefined || line[1] === null) ? '' : String(line[1]);
         if (got !== decision) {
           throw soft('كتبت «' + decision + '» بس الشيت رجّع «' + (got || 'فاضي') + '». مش متأكد إنها اتسجلت — افتح الشيت واتأكد.');
+        }
+        if (heldNow !== claim) {
+          throw soft('حالة القرار اتكتبت «' + decision + '»، بس حد تاني حجز الخانة بعدك. افتح الشيت وبص على اللي فيها.');
         }
         return putCell(tab, decisionCell, finalText);
       });
