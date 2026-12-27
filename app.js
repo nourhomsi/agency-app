@@ -47,7 +47,7 @@ var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار �
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.9.4';
+var APP_V = '0.9.5';
 
 var state = {
   token: null,
@@ -469,6 +469,26 @@ function computeMetrics() {
     'مهام غير مكتملة': tasks,
     'موافقات بانتظار قرارك': apprs
   };
+}
+
+/* نسبة الإنجاز مخزّنة في الشيت كنسبة مئوية: 1 = 100%، و0.5556 = 56%.
+   التطبيق كان بيطبع الرقم الخام + «%»، فكان 100% يظهر «1%» و56% تظهر «0.5556%».
+   الدالة دي بتعرض الرقم صح، وبتقبل الأرقام العربية وعلامة النسبة والمسافات. */
+function pctText(v, empty) {
+  var blank = (empty === undefined) ? '—' : empty;
+  if (v === undefined || v === null || String(v).trim() === '') { return blank; }
+  var s = String(v).trim()
+    .replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+    .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+    .replace(/[%\u066A]/g, '')
+    .replace(/[,\u066C\s]/g, '')
+    .replace(/\u066B/g, '.');
+  var n = parseFloat(s);
+  if (!isFinite(n)) { return String(v); }
+  if (n > 0 && n <= 1) { n = n * 100; }
+  /* تقريب لعدد صحيح زي ما الشيت بيعرضها (0.5556 = 56%)، عشان الرقمين ما يختلفوش. */
+  n = Math.round(n);
+  return String(n) + '%';
 }
 
 function normNum(v) {
@@ -1940,7 +1960,7 @@ function renderProjects() {
     card.appendChild(newNode('span', 'rc-t', String(r[1] || '(بدون اسم)')));
     card.appendChild(newNode('span', 'rc-s', 'الحالة: ' + (String(r[7] || '') || '—')));
     card.appendChild(newNode('span', 'rc-m', String(r[0]) + ' · العميل: ' + cl.text));
-    var done = (r[8] === undefined || r[8] === null || r[8] === '') ? '—' : (String(r[8]) + '%');
+    var done = pctText(r[8]);
     card.appendChild(newNode('span', 'rc-m', 'التسليم: ' + (String(r[6] || '') || '—') + ' · الإنجاز: ' + done));
     card.addEventListener('click', function () { openProjectDetail(String(r[0]).trim()); });
     box.appendChild(card);
@@ -1964,7 +1984,7 @@ function openProjectDetail(pid) {
     ['تاريخ البداية', p[5]],
     ['تاريخ التسليم', p[6]],
     ['الحالة', p[7]],
-    ['نسبة الإنجاز', (p[8] === undefined || p[8] === null || p[8] === '') ? '' : (String(p[8]) + '%')],
+    ['نسبة الإنجاز', pctText(p[8], '')],
     ['ميزانية مخططة', (p[9] === undefined || p[9] === null || p[9] === '') ? '' : (String(p[9]) + ' ج.م')],
     ['ميزانية منفقة', (p[10] === undefined || p[10] === null || p[10] === '') ? '' : (String(p[10]) + ' ج.م')],
     ['رابط المجلد', p[11]]
@@ -1978,7 +1998,8 @@ function openProjectDetail(pid) {
   });
   d.appendChild(dl);
   var ts = tasksOfProject(pid);
-  d.appendChild(newNode('h2', 'sub', 'مهام المشروع (' + ts.length + ')'));
+  var withOut = ts.filter(function (t) { return !!(state.tasksLinks && state.tasksLinks[t.index]); }).length;
+  d.appendChild(newNode('h2', 'sub', 'مهام المشروع (' + ts.length + ')' + (ts.length ? ' — ' + withOut + ' بمخرج' : '')));
   if (!ts.length) {
     d.appendChild(newNode('p', 'muted', 'مفيش مهام مربوطة بالمشروع ده.'));
   } else {
@@ -1996,6 +2017,18 @@ function openProjectDetail(pid) {
       sp.appendChild(pill);
       li.appendChild(sp);
       li.appendChild(newNode('span', 'm', String(t.row[0]) + ' · ' + String(t.row[2] || '')));
+      var tUrl = (state.tasksLinks && state.tasksLinks[t.index]) ? state.tasksLinks[t.index] : '';
+      if (tUrl) {
+        var tA = document.createElement('a');
+        tA.className = 'out-link';
+        tA.href = tUrl;
+        tA.target = '_blank';
+        tA.rel = 'noopener noreferrer';
+        tA.textContent = 'فتح المخرج ↗';
+        li.appendChild(tA);
+      } else {
+        li.appendChild(newNode('span', 'm out-plain', 'مفيش مخرج مسجل'));
+      }
       ul.appendChild(li);
     });
     d.appendChild(ul);
@@ -2479,39 +2512,38 @@ function openOutputEditor(li, item, btn) {
   });
 }
 
-/* لوحة «خلّصها»: اللينك اختياري، والإكمال مش متوقف عليه. */
+/* لوحة «خلّصها»: الإكمال من غير رابط مخرج مش بيعدي في صمت.
+   لو مفيش لينك ولا مخرج مسجل قبل كده، بيظهر تحذير صريح وبيتطلب تأكيد تاني،
+   والسطر في سجل-النشاط بيقول إنها اتقفلت من غير مخرج. */
 function openCompletePanel(li, item, btn) {
   if (li.querySelector('.out-edit')) { return; }
   btn.hidden = true;
   var snapshot = item.row.slice();
   var status = String(snapshot[7] || '');
+  var existing = String(snapshot[OUT_LINK_INDEX] === undefined || snapshot[OUT_LINK_INDEX] === null ? '' : snapshot[OUT_LINK_INDEX]).trim();
   var wrap = newNode('div', 'out-edit');
-  wrap.appendChild(newNode('p', 'muted', 'لو المهمة طلّعت حاجة (مستند، ملف، صورة) حط اللينك هنا وخلّصها في نفس الخطوة. مش لازم — تقدر تخلّصها من غير لينك.'));
+  wrap.appendChild(newNode('p', 'muted', 'قفل المهمة معناه إن شغلها خلص. حط رابط المخرج (مستند، ملف، صورة، أو مكان النتيجة) — لو قفلتها من غير مخرج، مش هتلاقي حاجة تفتحها بعد كده.'));
   var l2 = document.createElement('label');
-  l2.textContent = 'رابط المخرج (اختياري)';
+  l2.textContent = 'رابط المخرج';
   var i2 = document.createElement('input');
   i2.type = 'url';
   i2.inputMode = 'url';
   i2.placeholder = 'https://';
   i2.maxLength = 500;
-  i2.value = (snapshot[OUT_LINK_INDEX] === undefined || snapshot[OUT_LINK_INDEX] === null) ? '' : String(snapshot[OUT_LINK_INDEX]);
+  i2.value = existing;
   l2.appendChild(i2);
   wrap.appendChild(l2);
+  if (existing) { wrap.appendChild(newNode('p', 'muted', 'المخرج المسجل حاليًا: ' + existing)); }
   var done = document.createElement('button');
   done.type = 'button';
   done.className = 'mini';
   done.textContent = 'خلّصها';
-  var noLink = document.createElement('button');
-  noLink.type = 'button';
-  noLink.className = 'mini ghost';
-  noLink.textContent = 'خلّصها من غير لينك';
   var cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'mini ghost';
   cancel.textContent = 'إلغاء';
   var msg = newNode('p', 'muted', '');
   wrap.appendChild(done);
-  wrap.appendChild(noLink);
   wrap.appendChild(cancel);
   wrap.appendChild(msg);
   li.appendChild(wrap);
@@ -2520,18 +2552,16 @@ function openCompletePanel(li, item, btn) {
     if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
     btn.hidden = false;
   }
-  function go(link) {
+  function go(link, confirmed) {
     done.disabled = true;
-    noLink.disabled = true;
     cancel.disabled = true;
     msg.className = 'muted';
     msg.textContent = 'بتتقفل…';
-    completeTask(item.index, String(snapshot[0] || ''), status, link, snapshot).then(function (res) {
+    completeTask(item.index, String(snapshot[0] || ''), status, link, snapshot, confirmed).then(function (res) {
       setTaskMsg(res.text, false);
       return loadData().catch(function () {});
     }).catch(function (err) {
       done.disabled = false;
-      noLink.disabled = false;
       cancel.disabled = false;
       var text = (err && err.soft) ? err.text : explainWrite(err).text;
       msg.className = 'muted err';
@@ -2540,8 +2570,33 @@ function openCompletePanel(li, item, btn) {
     });
   }
   cancel.addEventListener('click', close);
-  noLink.addEventListener('click', function () { go(''); });
-  done.addEventListener('click', function () { go(i2.value); });
+  done.addEventListener('click', function () {
+    var link = String(i2.value || '').trim();
+    if (link || existing) { go(link || existing, false); return; }
+    /* مفيش مخرج خالص: تحذير صريح وتأكيد تاني، مش إكمال صامت. */
+    done.hidden = true;
+    var warn = newNode('p', 'muted err', 'مفيش رابط مخرج. لو قفلتها كده، الشغل مش هيتسجل ومش هتلاقي حاجة تفتحها بعدين.');
+    var yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'mini';
+    yes.textContent = 'أيوه، اقفلها من غير مخرج';
+    var back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'mini ghost';
+    back.textContent = 'رجوع';
+    wrap.appendChild(warn);
+    wrap.appendChild(yes);
+    wrap.appendChild(back);
+    back.addEventListener('click', function () {
+      wrap.removeChild(warn); wrap.removeChild(yes); wrap.removeChild(back);
+      done.hidden = false;
+      msg.textContent = '';
+    });
+    yes.addEventListener('click', function () {
+      wrap.removeChild(warn); wrap.removeChild(yes); wrap.removeChild(back);
+      go('', true);
+    });
+  });
 }
 
 /* تعديل F وJ بس. قراءة حديثة ← تأكيد الهوية والقيم القديمة ← حجز ← كتابة الخانات المتغيرة
@@ -2625,7 +2680,7 @@ function saveTaskOutput(rowIndex, snapshot, wantOut, wantLink) {
 
 /* إكمال المهمة، ولو فيه لينك بيتكتب في نفس الخطوة. اللينك اختياري تمامًا:
    لو فاضي، العمود J ما بيتلمسش (مش بيتمسح). */
-function completeTask(rowIndex, taskId, expected, link, snapshot) {
+function completeTask(rowIndex, taskId, expected, link, snapshot, noLinkConfirmed) {
   if (state.busy) { return Promise.reject(soft('فيه عملية شغالة دلوقتي — استنى ثانية وجرب.')); }
   var tab = state.tasksTab || CONFIG.TASKS_TAB;
   var wantLink = String(link === undefined || link === null ? '' : link).trim();
@@ -2638,6 +2693,10 @@ function completeTask(rowIndex, taskId, expected, link, snapshot) {
   var statusCell = CONFIG.STATUS_COL + rowIndex;
   var claimCell = CONFIG.CLAIM_COL + rowIndex;
   var hadLink = String(snapshot && snapshot[OUT_LINK_INDEX] ? snapshot[OUT_LINK_INDEX] : '').trim();
+  /* مفيش لينك جديد ومفيش مخرج قديم ومفيش تأكيد صريح = مفيش إكمال. */
+  if (!wantLink && !hadLink && !noLinkConfirmed) {
+    return Promise.reject(soft('مش هقفل ' + taskId + ' من غير رابط مخرج. حط اللينك، أو أكّد إنك عايز تقفلها من غير مخرج. الحالة ماتغيّرتش ومفيش أي حاجة اتكتبت.'));
+  }
   state.busy = true;
   state.writing = true;
   return ensureToken().then(function () {
@@ -2681,14 +2740,14 @@ function completeTask(rowIndex, taskId, expected, link, snapshot) {
         if (heldNow !== claim) {
           throw soft('الحالة اتكتبت «مكتملة»، بس حد تاني حجز الصف بعدك — افتح الشيت وبص على الحالة الحالية.');
         }
-        var detail = 'من «' + expected + '» إلى «مكتملة»' + (wantLink ? ' · رابط المخرج: ' + wantLink : '');
+        var detail = 'من «' + expected + '» إلى «مكتملة»' + (wantLink ? ' · رابط المخرج: ' + wantLink : (hadLink ? ' · المخرج المسجل زي ما هو' : ' · من غير رابط مخرج (بتأكيد)'));
         return logRow('مهمة', taskId, 'إكمال', detail).catch(function (e) {
           if (e && e.soft) { throw e; }
           throw soft('المهمة بقت «مكتملة» فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
             ((e && (e.detail || e.reason)) || 'خطأ غير معروف') + '.');
         });
       }).then(function () {
-        return { text: taskId + ' اتقفلت «مكتملة»' + (wantLink ? ' — ومخرجها اتسجل: ' + wantLink : ' — من غير لينك مخرج.') };
+        return { text: taskId + ' اتقفلت «مكتملة»' + (wantLink ? ' — ومخرجها اتسجل: ' + wantLink : (hadLink ? ' — ومخرجها المسجل زي ما هو.' : ' — من غير مخرج، وده مسجل في سجل-النشاط.')) };
       });
     });
   }).then(function (res) {
