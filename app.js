@@ -47,7 +47,7 @@ var OPEN_TASK_STATES = ['جديدة', 'قيد التنفيذ', 'بانتظار �
 var APPROVAL_TYPES_FALLBACK = ['نشر', 'إنفاق', 'تسعير', 'عقد', 'تواصل'];
 var APPROVAL_TYPES = APPROVAL_TYPES_FALLBACK.slice();
 var PROJECT_STATES = ['مسودة', 'قيد التنفيذ', 'بانتظار موافقة', 'مكتمل', 'متوقف'];
-var APP_V = '0.9.5';
+var APP_V = '0.9.6';
 
 var state = {
   token: null,
@@ -875,6 +875,16 @@ function logRow(entityType, entityId, action, detail) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ values: [row] })
   });
+}
+
+/* وصف سطر «إنشاء مهمة» في السجل — نفس شكل سطور إنشاء المهام الموجودة. */
+function taskCreatedDetail(job) {
+  var parts = [];
+  parts.push(job.project ? ('مهمة جديدة في ' + job.project) : 'مهمة جديدة من غير مشروع');
+  if (job.role) { parts.push('الدور: ' + job.role); }
+  if (job.title) { parts.push('«' + job.title + '»'); }
+  if (job.out) { parts.push('المخرج المطلوب: ' + job.out); }
+  return parts.join(' · ');
 }
 
 function logMove(taskId, from, to) {
@@ -1787,16 +1797,28 @@ document.addEventListener('DOMContentLoaded', function () {
     ensureToken()
       .then(function () {
         return withAuth(function () {
+          /* نفس قاعدة كل كتابة تانية في التطبيق: مفيش صف جديد من غير سطر في سجل-النشاط. */
+          if (!state.logTab) {
+            throw soft('تاب «سجل-النشاط» مش موجود، ومش باضيف مهمة من غير ما تتسجل. مفيش أي تغيير.');
+          }
           return createTask(job.title, job.role, job.out, job.stamp, job.project).then(function (res) {
             if (res.dup) { return res; }
             return verifyFields(state.tasksTab || CONFIG.TASKS_TAB, CONFIG.TASKS_RANGE, res.id, res.row, TASK_FIELDS, 'المهام')
               .then(function () { return res; });
+          }).then(function (res) {
+            if (res.dup) { return res; }
+            return logRow('مهمة', res.id, 'إنشاء', taskCreatedDetail(job)).then(function () { return res; })
+              .catch(function (er) {
+                if (er && er.soft) { throw er; }
+                throw soft('المهمة ' + res.id + ' اتضافت فعلًا، بس السطر ماتسجلش في سجل-النشاط: ' +
+                  ((er && (er.detail || er.reason)) || 'خطأ غير معروف') + '.');
+              });
           });
         });
       })
       .then(function (res) {
         $('form').reset();
-        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة.' + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
+        setFormMsg(res.dup ? ('الصف كان اتضاف خلاص: ' + res.id) : ('اتضافت: ' + res.id + ' — قريت الصف راجع وكل الخانات مطابقة، واتسجلت في سجل-النشاط.' + (res.fixed ? ' (اتصلح معرّف كان مكرر)' : '')), false);
         if ($('f-project')) { $('f-project').value = ''; }
         return loadData().catch(function () {});
       })
